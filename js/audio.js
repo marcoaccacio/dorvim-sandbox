@@ -1,0 +1,439 @@
+/* ==========================================================================
+   Dorvim Sandbox — Procedural Cozy Indie Audio Engine (Web Audio API)
+   Warm pentatonic marimba clicks, organic textures, bird chirps & soft FX
+   ========================================================================== */
+
+window.DorvimAudio = (function () {
+  const MUTE_KEY = 'dorvim_sandbox_muted';
+  let ctx = null;
+  let noiseBuf = null;
+  let muted = false;
+  let masterGain = null;
+
+  const cooldowns = Object.create(null);
+  // Warm pentatonic scale (C4, D4, E4, G4, A4, C5, D5) for joyful tactile taps
+  const PENTA = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33];
+  let noteStep = 0;
+
+  try {
+    muted = localStorage.getItem(MUTE_KEY) === '1';
+  } catch (_) {}
+
+  function ensureContext() {
+    if (muted) return null;
+    if (!ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      ctx = new AudioCtx();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = 0.42;
+      masterGain.connect(ctx.destination);
+      noiseBuf = buildNoiseBuffer(ctx);
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    return ctx;
+  }
+
+  function buildNoiseBuffer(audioCtx) {
+    const length = audioCtx.sampleRate * 1.2;
+    const buffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.08 * white) / 1.08;
+      data[i] = lastOut * 2.4;
+    }
+    return buffer;
+  }
+
+  function canPlay(tag, minGapMs) {
+    const now = performance.now();
+    if (cooldowns[tag] && now - cooldowns[tag] < minGapMs) return false;
+    cooldowns[tag] = now;
+    return true;
+  }
+
+  function isMuted() {
+    return muted;
+  }
+
+  function setMuted(val) {
+    muted = !!val;
+    try {
+      localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
+    } catch (_) {}
+    if (masterGain && ctx) {
+      masterGain.gain.setTargetAtTime(muted ? 0 : 0.42, ctx.currentTime, 0.02);
+    }
+  }
+
+  function toggleMute() {
+    setMuted(!muted);
+    if (!muted) playClick(1.1);
+    return muted;
+  }
+
+  // Warm wooden marimba / kalimba tactile click
+  function playClick(pitchMul) {
+    const c = ensureContext();
+    if (!c || !canPlay('click', 26)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    const mul = pitchMul || 1;
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320 * mul + Math.random() * 22, t);
+    osc.frequency.exponentialRampToValueAtTime(155 * mul, t + 0.038);
+    gain.gain.setValueAtTime(0.13, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.046);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.05);
+  }
+
+  // Soft melodic wooden note when selecting an element chip
+  function playSelect(idxHint) {
+    const c = ensureContext();
+    if (!c || !canPlay('select', 35)) return;
+    const t = c.currentTime;
+    const freq = PENTA[(idxHint != null ? idxHint : noteStep++) % PENTA.length];
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.015, t + 0.075);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.10, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.1);
+  }
+
+  // Warm kalimba arpeggio chime for diorama / welcome
+  function playChime() {
+    const c = ensureContext();
+    if (!c || !canPlay('chime', 180)) return;
+    const t = c.currentTime;
+    const freqs = [392, 493.88, 587.33, 783.99];
+    freqs.forEach((f, idx) => {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t + idx * 0.052);
+      gain.gain.setValueAtTime(0.001, t + idx * 0.052);
+      gain.gain.linearRampToValueAtTime(0.08, t + idx * 0.052 + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.052 + 0.28);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t + idx * 0.052);
+      osc.stop(t + idx * 0.052 + 0.3);
+    });
+  }
+
+  // Delicate happy bird chirp (very infrequent!)
+  function playChirp() {
+    const c = ensureContext();
+    if (!c || !canPlay('chirp', 2200)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    const base = 1480 + Math.random() * 420;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.38, t + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.1, t + 0.09);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.032, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.1);
+  }
+
+  // Subtle tactile painting sound based on material feel
+  function playPaint(kind) {
+    const c = ensureContext();
+    if (!c) return;
+    const t = c.currentTime;
+
+    if (kind === 'liquid') {
+      if (!canPlay('paint_liq', 78)) return;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sine';
+      const base = 310 + Math.random() * 230;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.42, t + 0.045);
+      gain.gain.setValueAtTime(0.042, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 0.06);
+      return;
+    }
+
+    if (kind === 'gas' || kind === 'wind') {
+      if (!canPlay('paint_wind', 95)) return;
+      const src = c.createBufferSource();
+      src.buffer = noiseBuf;
+      const filter = c.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(kind === 'wind' ? 600 + Math.random() * 200 : 880, t);
+      filter.Q.value = 2.2;
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.06, t + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(masterGain);
+      src.start(t, Math.random() * 0.5, 0.17);
+      return;
+    }
+
+    if (kind === 'solid') {
+      if (!canPlay('paint_sol', 65)) return;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190 + Math.random() * 40, t);
+      osc.frequency.exponentialRampToValueAtTime(112, t + 0.025);
+      gain.gain.setValueAtTime(0.042, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 0.034);
+      return;
+    }
+
+    if (!canPlay('paint_pow', 58)) return;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1550 + Math.random() * 680, t);
+    filter.Q.value = 1.6;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.035, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(t, Math.random() * 0.6, 0.05);
+  }
+
+  function playExplosion(strength) {
+    const c = ensureContext();
+    if (!c || !canPlay('boom', 70)) return;
+    const t = c.currentTime;
+    const s = Math.min(1.4, Math.max(0.4, strength || 1));
+
+    const osc = c.createOscillator();
+    const oscGain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115 * (1.15 - s * 0.2), t);
+    osc.frequency.exponentialRampToValueAtTime(30, t + 0.28 * s);
+    oscGain.gain.setValueAtTime(0.26 * s, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.34 * s);
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.36 * s);
+
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(840, t);
+    filter.frequency.exponentialRampToValueAtTime(140, t + 0.32 * s);
+    const nGain = c.createGain();
+    nGain.gain.setValueAtTime(0.19 * s, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.35 * s);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(masterGain);
+    src.start(t, Math.random() * 0.4, 0.38 * s);
+  }
+
+  function playPop(high) {
+    const c = ensureContext();
+    if (!c || !canPlay(high ? 'pop_hi' : 'pop_lo', 45)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    const startF = high ? 580 + Math.random() * 260 : 280 + Math.random() * 140;
+    osc.frequency.setValueAtTime(startF, t);
+    osc.frequency.exponentialRampToValueAtTime(startF * (high ? 1.8 : 0.42), t + 0.055);
+    gain.gain.setValueAtTime(0.10, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.07);
+  }
+
+  function playZap(big) {
+    const c = ensureContext();
+    if (!c || !canPlay(big ? 'thunder' : 'zap', big ? 220 : 85)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(big ? 420 : 680 + Math.random() * 260, t);
+    osc.frequency.exponentialRampToValueAtTime(big ? 75 : 190, t + (big ? 0.18 : 0.06));
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = big ? 700 : 1800;
+    gain.gain.setValueAtTime(big ? 0.15 : 0.065, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (big ? 0.22 : 0.07));
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + (big ? 0.24 : 0.08));
+  }
+
+  function playSizzle() {
+    const c = ensureContext();
+    if (!c || !canPlay('sizzle', 130)) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 2600;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.042, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(t, Math.random() * 0.5, 0.12);
+  }
+
+  function playCrackle() {
+    const c = ensureContext();
+    if (!c || !canPlay('crackle', 200)) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 2200 + Math.random() * 1400;
+    filter.Q.value = 3;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.028, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(t, Math.random() * 0.6, 0.038);
+  }
+
+  function playBounce() {
+    const c = ensureContext();
+    if (!c || !canPlay('bounce', 80)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(460, t + 0.09);
+    gain.gain.setValueAtTime(0.075, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
+
+  // Tactile soft suction pop when grabbing / releasing with Agarrar tool
+  function playGrab(pickingUp) {
+    const c = ensureContext();
+    if (!c || !canPlay('grab', 70)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    if (pickingUp) {
+      osc.frequency.setValueAtTime(210, t);
+      osc.frequency.exponentialRampToValueAtTime(380, t + 0.065);
+    } else {
+      osc.frequency.setValueAtTime(340, t);
+      osc.frequency.exponentialRampToValueAtTime(165, t + 0.06);
+    }
+    gain.gain.setValueAtTime(0.08, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.08);
+  }
+
+  // Crisp crystalline glass/ice shatter on shockwave impact
+  function playShatter() {
+    const c = ensureContext();
+    if (!c || !canPlay('shatter', 90)) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 3400;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.075, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(t, Math.random() * 0.5, 0.1);
+  }
+
+  // Subtle authentic Geiger counter tick inside active nuclear reactors
+  function playGeiger() {
+    const c = ensureContext();
+    if (!c || !canPlay('geiger', 140)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(2400 + Math.random() * 900, t);
+    gain.gain.setValueAtTime(0.022, t);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.012);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.014);
+  }
+
+  return {
+    ensureContext,
+    isMuted,
+    setMuted,
+    toggleMute,
+    playClick,
+    playSelect,
+    playChime,
+    playChirp,
+    playPaint,
+    playExplosion,
+    playPop,
+    playZap,
+    playSizzle,
+    playCrackle,
+    playBounce,
+    playGrab,
+    playShatter,
+    playGeiger
+  };
+})();

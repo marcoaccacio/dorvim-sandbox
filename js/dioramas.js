@@ -1,0 +1,774 @@
+/* ==========================================================================
+   Dorvim Sandbox — 10 Handcrafted Playable Dioramas
+   Includes fully working Nuclear Power Plant, Blast Range & enriched worlds
+   ========================================================================== */
+
+window.DorvimDioramas = (function () {
+  const E = window.DorvimElements;
+  const ID = E.ID;
+
+  const LIST = [
+    { id: 'blank',    i18n: 'diorama_blank',    colors: ['#1a1e28', '#242936', '#1a1e28'] },
+    { id: 'nuclear',  i18n: 'diorama_nuclear',  colors: ['#3ea8f5', '#82d896', '#9a9e9a'] },
+    { id: 'island',   i18n: 'diorama_island',   colors: ['#74b2cc', '#69a85d', '#d8b578'] },
+    { id: 'campfire', i18n: 'diorama_campfire', colors: ['#141d34', '#5ee8b6', '#f29c44'] },
+    { id: 'aquarium', i18n: 'diorama_aquarium', colors: ['#4a9ec6', '#ec747a', '#e8a258'] },
+    { id: 'volcano',  i18n: 'diorama_volcano',  colors: ['#797673', '#eb6424', '#d8e3eb'] },
+    { id: 'kitchen',  i18n: 'diorama_kitchen',  colors: ['#b25e48', '#d09e5c', '#e6d3b2'] },
+    { id: 'storm',    i18n: 'diorama_storm',    colors: ['#565f70', '#d07e50', '#4f9ec6'] },
+    { id: 'workshop', i18n: 'diorama_workshop', colors: ['#54b0f2', '#e0864e', '#e2c052'] },
+    { id: 'blast',    i18n: 'diorama_blast',    colors: ['#cc483e', '#949692', '#4a9ec8'] }
+  ];
+
+  function fillRect(eng, x0, y0, x1, y1, elemId, onlyEmpty) {
+    const minX = Math.max(0, Math.floor(Math.min(x0, x1)));
+    const maxX = Math.min(eng.getWidth() - 1, Math.floor(Math.max(x0, x1)));
+    const minY = Math.max(0, Math.floor(Math.min(y0, y1)));
+    const maxY = Math.min(eng.getHeight() - 1, Math.floor(Math.max(y0, y1)));
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (onlyEmpty && eng.getCellId(x, y) !== 0) continue;
+        if (elemId === 0) eng.clearCell(x, y);
+        else eng.setCell(x, y, elemId);
+      }
+    }
+  }
+
+  function fillCircle(eng, cx, cy, r, elemId, prob, onlyEmpty) {
+    const r2 = r * r;
+    const p = prob == null ? 1 : prob;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r2) continue;
+        const x = Math.floor(cx + dx);
+        const y = Math.floor(cy + dy);
+        if (!eng.inBounds(x, y)) continue;
+        if (onlyEmpty && eng.getCellId(x, y) !== 0) continue;
+        if (p < 1 && Math.random() > p) continue;
+        if (elemId === 0) eng.clearCell(x, y);
+        else eng.setCell(x, y, elemId);
+      }
+    }
+  }
+
+  function drawTree(eng, baseX, baseY, trunkH) {
+    let tx = baseX;
+    for (let k = 0; k < trunkH; k++) {
+      const y = baseY - k;
+      eng.setCell(tx, y, ID.wood);
+      if (k < 3) eng.setCell(tx + 1, y, ID.wood);
+      if (k > 3 && Math.random() < 0.25) tx += Math.random() < 0.5 ? -1 : 1;
+    }
+    const topY = baseY - trunkH;
+    fillCircle(eng, tx, topY - 1, 5, ID.leaf, 0.88, true);
+    fillCircle(eng, tx - 4, topY + 1, 3, ID.leaf, 0.85, true);
+    fillCircle(eng, tx + 4, topY + 1, 3, ID.leaf, 0.85, true);
+    if (eng.inBounds(tx - 2, topY + 4)) eng.setCell(tx - 2, topY + 4, ID.berry);
+    if (eng.inBounds(tx + 3, topY + 3)) eng.setCell(tx + 3, topY + 3, ID.berry);
+  }
+
+  function drawPine(eng, baseX, baseY, height) {
+    for (let k = 0; k < height; k++) {
+      eng.setCell(baseX, baseY - k, ID.wood);
+    }
+    for (let tier = 0; tier < 4; tier++) {
+      const ty = baseY - Math.floor(height * 0.4) - tier * 4;
+      const half = 5 - tier;
+      for (let dy = 0; dy <= 2; dy++) {
+        const span = Math.max(0, half - dy);
+        fillRect(eng, baseX - span, ty - dy, baseX + span, ty - dy, ID.leaf, true);
+      }
+    }
+    eng.setCell(baseX, baseY - height - 2, ID.leaf);
+  }
+
+  function drawCloud(eng, cx, cy, rx, ry, elemId) {
+    for (let dy = -ry; dy <= ry; dy++) {
+      for (let dx = -rx; dx <= rx; dx++) {
+        const d = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+        if (d <= 1.0 && Math.random() < (1.15 - d * 0.55)) {
+          eng.setCell(Math.floor(cx + dx), Math.floor(cy + dy), elemId);
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // 1. NUCLEAR POWER PLANT (Usina Nuclear) — Fully operational closed cycle!
+  //    Containment Dome + Cherenkov Core + Control Rods (grabbable!)
+  //    + Steam Duct + Spinning Steam Turbines + Lit Control Room + Cooling Tower
+  // =========================================================================
+  function buildNuclearPlant(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const floorY = Math.floor(h * 0.84);
+
+    // 1. Bedrock, Concrete Plant Slab & Perimeter Grass
+    fillRect(eng, 0, floorY, w - 1, h - 1, ID.granite, false);
+    fillRect(eng, 0, floorY, w - 1, floorY + 2, ID.dirt, false);
+    fillRect(eng, 0, floorY - 1, Math.floor(w * 0.08), floorY - 1, ID.grass, false);
+    fillRect(eng, Math.floor(w * 0.92), floorY - 1, w - 1, floorY - 1, ID.grass, false);
+    // Heavy reinforced concrete plant foundation
+    fillRect(eng, Math.floor(w * 0.07), floorY - 1, Math.floor(w * 0.93), floorY + 4, ID.concrete, false);
+
+    // 2. REACTOR CONTAINMENT DOME (Left-Center)
+    const domeL = Math.floor(w * 0.10);
+    const domeR = Math.floor(w * 0.40);
+    const domeCx = Math.floor((domeL + domeR) * 0.5);
+    const domeRx = Math.floor((domeR - domeL) * 0.5);
+    const domeWallTop = Math.floor(h * 0.44);
+    const domeRy = Math.max(12, Math.floor(domeRx * 0.62));
+
+    // Thick concrete outer containment walls + lead radiation liner
+    fillRect(eng, domeL, domeWallTop, domeL + 2, floorY - 1, ID.concrete, false);
+    fillRect(eng, domeL + 3, domeWallTop + 2, domeL + 3, floorY - 2, ID.lead, false);
+    fillRect(eng, domeR - 2, domeWallTop, domeR, floorY - 1, ID.concrete, false);
+    fillRect(eng, domeR - 3, domeWallTop + 2, domeR - 3, floorY - 2, ID.lead, false);
+    // Lead shield floor beneath reactor
+    fillRect(eng, domeL + 3, floorY - 2, domeR - 3, floorY - 2, ID.lead, false);
+
+    // Arched concrete containment dome roof
+    for (let dy = -domeRy; dy <= 0; dy++) {
+      for (let dx = -domeRx; dx <= domeRx; dx++) {
+        const d = Math.sqrt((dx * dx) / (domeRx * domeRx) + (dy * dy) / (domeRy * domeRy));
+        if (d <= 1.0 && d >= 0.78) {
+          const px = domeCx + dx;
+          const py = domeWallTop + dy;
+          if (eng.inBounds(px, py)) {
+            eng.setCell(px, py, d < 0.85 ? ID.lead : ID.concrete);
+          }
+        }
+      }
+    }
+
+    // Armored observation window on the left dome wall
+    fillRect(eng, domeL, Math.floor(h * 0.56), domeL + 3, Math.floor(h * 0.64), ID.reinforced_glass, false);
+
+    // Reactor Pressure Vessel Pool (Steel walls holding water/heavy water)
+    const coreL = domeL + 6;
+    const coreR = domeR - 6;
+    const coreBot = floorY - 3;
+    const coreTop = Math.floor(h * 0.54);
+    fillRect(eng, coreL, coreTop, coreL + 1, coreBot, ID.steel, false);
+    fillRect(eng, coreR - 1, coreTop, coreR, coreBot, ID.steel, false);
+    fillRect(eng, coreL, coreBot, coreR, coreBot, ID.steel, false);
+
+    // Fill Reactor Vessel with Water + Heavy Water coolant
+    fillRect(eng, coreL + 2, coreTop + 2, coreR - 2, coreBot - 1, ID.water, false);
+    fillRect(eng, coreL + 2, coreBot - 10, coreR - 2, coreBot - 1, ID.heavy_water, false);
+    // Auto-leveling coolant feedwater valve (only replenishes water that boiled into steam!)
+    eng.setCell(coreL + 2, coreTop + 1, ID.spout);
+
+    // Alternating Fuel Rods, Graphite Moderators & Grabbable Control Rods (symmetrically centered!)
+    const rodMargin = 8;
+    const rodStartX = coreL + rodMargin;
+    const rodEndX = coreR - rodMargin - 1;
+    const rodBot = coreBot - 3;
+    const rodTop = coreTop + 5;
+    const numFuel = 4;
+    for (let k = 0; k < numFuel; k++) {
+      const fx = Math.round(rodStartX + ((rodEndX - rodStartX) / (numFuel - 1)) * k);
+      // 2px wide Nuclear Fuel Rod
+      fillRect(eng, fx, rodTop + 2, fx + 1, rodBot, ID.fuel_rod, false);
+      // Control Rod & Graphite Moderator cleanly centered between adjacent fuel rods
+      if (k < numFuel - 1) {
+        const nextFx = Math.round(rodStartX + ((rodEndX - rodStartX) / (numFuel - 1)) * (k + 1));
+        const mx = Math.round((fx + 1 + nextFx) * 0.5);
+        // Control Rod (grab & lift with Agarrar tool to increase reactor output!)
+        fillRect(eng, mx, coreTop - 5, mx, rodBot - 4, ID.control_rod, false);
+        fillRect(eng, mx - 1, coreTop - 6, mx + 1, coreTop - 5, ID.steel, false);
+        // Graphite moderator block near core base
+        fillRect(eng, mx, rodBot - 2, mx, rodBot, ID.graphite, false);
+      }
+    }
+
+    // Starter steam & neutrons so reactor is immediately alive!
+    for (let k = 0; k < 24; k++) {
+      const sx = coreL + 4 + Math.floor(Math.random() * Math.max(2, coreR - coreL - 8));
+      const sy = domeWallTop - 6 + Math.floor(Math.random() * Math.max(2, coreTop - domeWallTop + 5));
+      if (eng.inBounds(sx, sy) && eng.getCellId(sx, sy) === 0) eng.setCell(sx, sy, ID.steam);
+    }
+    for (let k = 0; k < 8; k++) {
+      const nx = rodStartX + Math.floor(Math.random() * Math.max(2, rodEndX - rodStartX));
+      const ny = rodTop + 3 + Math.floor(Math.random() * Math.max(2, rodBot - rodTop - 4));
+      if (eng.getCellId(nx, ny) === ID.water || eng.getCellId(nx, ny) === ID.heavy_water) {
+        eng.setCell(nx, ny, ID.neutron);
+      }
+    }
+
+    // Thermal/Radiation Safety Sensor + Warning Beacon on top of the Dome!
+    const domeTopY = Math.max(4, domeWallTop - domeRy);
+    eng.setCell(domeCx, domeTopY + 3, ID.sensor);
+    fillRect(eng, domeCx, domeTopY - 3, domeCx, domeTopY + 2, ID.wire, false);
+    fillRect(eng, domeCx - 1, domeTopY - 4, domeCx + 1, domeTopY - 3, ID.led, false);
+
+    // 3. STEAM DUCT & TURBINE HALL (Center)
+    const turbL = domeR + 1;
+    const turbR = Math.floor(w * 0.68);
+    const ductTop = domeWallTop - 3;
+    const ductBot = domeWallTop + 6;
+
+    // Carve steam exit opening through upper-right dome wall into steam duct
+    fillRect(eng, domeR - 3, ductTop + 2, domeR + 1, ductBot - 1, 0, false);
+    // Steel steam pipe walls connecting dome to Turbine Hall
+    fillRect(eng, domeR - 2, ductTop, turbR, ductTop + 1, ID.steel, false);
+    fillRect(eng, domeR, ductBot, turbR - 4, ductBot + 1, ID.steel, false);
+
+    // Steam circulation fan at dome exit pushing steam smoothly across turbines into cooling tower!
+    fillRect(eng, domeR - 1, ductTop + 3, domeR - 1, ductBot - 2, ID.fan, false);
+
+    // Steam Turbines right inside the steam duct!
+    const turbX1 = Math.floor(w * 0.47);
+    const turbX2 = Math.floor(w * 0.55);
+    const turbX3 = Math.floor(w * 0.62);
+    const turbMidY = Math.floor((ductTop + ductBot) * 0.5);
+    [turbX1, turbX2, turbX3].forEach(tx => {
+      fillRect(eng, tx - 1, turbMidY - 1, tx + 1, turbMidY + 1, ID.steam_turbine, false);
+      // Pre-seed steam right inside duct around turbines so grid lights up immediately!
+      for (let sx = tx - 3; sx <= tx + 3; sx++) {
+        if (eng.getCellId(sx, turbMidY) === 0) eng.setCell(sx, turbMidY, ID.steam);
+        if (eng.getCellId(sx, turbMidY - 2) === 0) eng.setCell(sx, turbMidY - 2, ID.steam);
+      }
+    });
+
+    // Copper Power Bus wired directly into all 3 Turbines AND down into the Control Room!
+    fillRect(eng, turbX1, ductTop - 3, turbX3 + 4, ductTop - 3, ID.copper, false);
+    fillRect(eng, turbX1, ductTop - 2, turbX1, turbMidY - 1, ID.wire, false);
+    fillRect(eng, turbX2, ductTop - 2, turbX2, turbMidY - 1, ID.wire, false);
+    fillRect(eng, turbX3, ductTop - 2, turbX3, turbMidY - 1, ID.wire, false);
+
+    // Control Room Building right below the Turbine Duct
+    const ctrlL = turbL + 2;
+    const ctrlR = turbR - 2;
+    const ctrlTop = Math.floor(h * 0.62);
+    fillRect(eng, ctrlL, ctrlTop, ctrlR, floorY - 2, ID.concrete, false);
+    fillRect(eng, ctrlL + 2, ctrlTop + 2, ctrlR - 2, floorY - 2, 0, false);
+    // Wide glass control room windows
+    fillRect(eng, ctrlL + 6, ctrlTop + 5, ctrlR - 6, ctrlTop + 10, ID.glass, false);
+    // Continuous conductive drop cable from middle turbine straight through duct floor to Control Room lamps!
+    fillRect(eng, turbX2, turbMidY + 1, turbX2, ctrlTop + 2, ID.wire, false);
+    fillRect(eng, ctrlL + 4, ctrlTop + 2, ctrlR - 4, ctrlTop + 2, ID.wire, false);
+    for (let lx = ctrlL + 6; lx <= ctrlR - 6; lx += 7) {
+      fillRect(eng, lx, ctrlTop + 3, lx + 1, ctrlTop + 3, ID.lamp, false);
+    }
+    // Exterior Copper-Roofed Substation Lamp Post on the left grass
+    const poleX = Math.floor(w * 0.05);
+    fillRect(eng, poleX, floorY - 14, poleX, floorY - 2, ID.steel, false);
+    fillRect(eng, poleX - 2, floorY - 15, poleX + 2, floorY - 15, ID.copper, false);
+    eng.setCell(poleX, floorY - 14, ID.lamp);
+    eng.setCell(poleX + 1, floorY - 14, ID.battery);
+
+    // Control Room Engineers!
+    eng.setCell(ctrlL + 8, floorY - 3, ID.human);
+    eng.setCell(ctrlR - 9, floorY - 3, ID.human);
+
+    // 4. HYPERBOLIC COOLING TOWER (Right side!)
+    const towCx = Math.floor(w * 0.81);
+    const towTop = Math.floor(h * 0.24);
+    const towBot = floorY - 2;
+    const towH = towBot - towTop;
+    const baseHalf = Math.max(14, Math.floor(w * 0.095));
+
+    for (let y = towTop; y <= towBot; y++) {
+      const u = (y - towTop) / Math.max(1, towH);
+      const waist = u - 0.28;
+      const halfW = Math.round(baseHalf * (0.58 + waist * waist * 0.82));
+      const lx = towCx - halfW;
+      const rx = towCx + halfW;
+      const inDuct = y >= ductTop + 2 && y <= ductBot - 1;
+      if (!inDuct) {
+        fillRect(eng, lx, y, lx + 1, y, ID.concrete, false);
+      }
+      fillRect(eng, rx - 1, y, rx, y, ID.concrete, false);
+    }
+    // Bridge steam duct cleanly into cooling tower
+    fillRect(eng, turbR - 4, ductTop, towCx - Math.round(baseHalf * 0.68), ductTop + 1, ID.steel, false);
+    fillRect(eng, turbR - 4, ductBot, towCx - Math.round(baseHalf * 0.68), ductBot + 1, ID.steel, false);
+
+    // Condenser Bank inside lower Cooling Tower + Cool Water Basin (with overflow drain)
+    const condY = Math.floor(h * 0.71);
+    fillRect(eng, towCx - 9, condY, towCx - 5, condY + 1, ID.condenser, false);
+    fillRect(eng, towCx + 5, condY, towCx + 9, condY + 1, ID.condenser, false);
+    fillRect(eng, towCx - baseHalf + 3, towBot - 5, towCx + baseHalf - 3, towBot, ID.water, false);
+    eng.setCell(towCx + baseHalf - 2, towBot - 6, ID.void);
+
+    // Photogenic billowing white steam plumes rising out the top of the Hyperbolic Cooling Tower!
+    for (let k = 0; k < 44; k++) {
+      const px = towCx + Math.floor((Math.random() - 0.5) * baseHalf * 1.15);
+      const py = towTop - 2 - Math.floor(Math.random() * 18);
+      if (eng.inBounds(px, py)) eng.setCell(px, py, ID.steam);
+    }
+    for (let k = 0; k < 22; k++) {
+      const px = towCx + Math.floor((Math.random() - 0.5) * baseHalf * 0.85);
+      const py = towTop + 4 + Math.floor(Math.random() * 20);
+      if (eng.inBounds(px, py) && eng.getCellId(px, py) === 0) eng.setCell(px, py, ID.steam);
+    }
+
+    // Soft clouds & a tree outside the plant perimeter
+    drawTree(eng, Math.floor(w * 0.95), floorY - 2, 10);
+    drawCloud(eng, w * 0.22, h * 0.12, 12, 3, ID.cloud);
+    drawCloud(eng, w * 0.62, h * 0.11, 14, 4, ID.cloud);
+  }
+
+  // =========================================================================
+  // 2. Living Island (Ilha Viva)
+  // =========================================================================
+  function buildIsland(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const waterY = Math.floor(h * 0.72);
+
+    for (let x = 0; x < w; x++) {
+      const nx = (x / w) * 2 - 1;
+      const hill = Math.exp(-nx * nx * 4.8) * (h * 0.24) + Math.sin(x * 0.09) * 2.2;
+      const surfaceY = Math.floor(h * 0.83 - hill);
+
+      for (let y = surfaceY; y < h; y++) {
+        if (y > h - 8) eng.setCell(x, y, ID.granite);
+        else if (Math.abs(nx) > 0.36 && y < surfaceY + 6) eng.setCell(x, y, ID.sand);
+        else if (y < surfaceY + 2 && surfaceY < waterY - 1) eng.setCell(x, y, ID.grass);
+        else eng.setCell(x, y, ID.dirt);
+      }
+
+      if (surfaceY > waterY) {
+        for (let y = waterY; y < surfaceY; y++) eng.setCell(x, y, ID.water);
+      }
+
+      if (surfaceY < waterY - 3 && Math.random() < 0.08 && Math.abs(nx) < 0.32) {
+        eng.setCell(x, surfaceY - 1, ID.flower);
+      }
+    }
+
+    const cx = Math.floor(w * 0.5);
+    const hillTop = Math.floor(h * 0.59);
+    drawTree(eng, cx - Math.floor(w * 0.1), hillTop + 4, 11);
+    drawTree(eng, cx + Math.floor(w * 0.08), hillTop + 3, 13);
+    // Bamboo shoot on island slope!
+    eng.setCell(cx + Math.floor(w * 0.14), hillTop + 6, ID.bamboo);
+
+    // Swimming fish, kelp, turtles & bobbing ducks
+    for (let k = 0; k < 5; k++) {
+      const fx = Math.floor(w * (0.06 + k * 0.04));
+      const fy = waterY + 4 + (k % 3) * 3;
+      if (eng.getCellId(fx, fy) === ID.water) eng.setCell(fx, fy, ID.fish);
+      const rx = w - fx;
+      if (eng.getCellId(rx, fy) === ID.water) eng.setCell(rx, fy, ID.fish);
+    }
+    eng.setCell(Math.floor(w * 0.14), waterY - 1, ID.duck);
+    eng.setCell(Math.floor(w * 0.85), waterY - 1, ID.duck);
+    eng.setCell(Math.floor(w * 0.09), waterY + 5, ID.turtle);
+
+    // Beach crabs & hopping frog
+    eng.setCell(Math.floor(w * 0.28), waterY - 2, ID.crab);
+    eng.setCell(Math.floor(w * 0.72), waterY - 2, ID.crab);
+    eng.setCell(cx - 18, hillTop + 6, ID.frog);
+
+    // Songbirds, butterflies, people, bees & fireflies
+    eng.setCell(Math.floor(w * 0.35), Math.floor(h * 0.28), ID.bird);
+    eng.setCell(Math.floor(w * 0.62), Math.floor(h * 0.24), ID.bird);
+    eng.setCell(cx - 6, hillTop - 6, ID.butterfly);
+    eng.setCell(cx + 12, hillTop - 8, ID.butterfly);
+
+    eng.setCell(cx - 2, hillTop - 2, ID.human);
+    eng.setCell(cx + 5, hillTop - 1, ID.human);
+    for (let k = 0; k < 4; k++) eng.setCell(cx - 15 + k * 10, hillTop - 12 - (k % 2) * 5, ID.bee);
+    for (let k = 0; k < 5; k++) eng.setCell(cx - 24 + k * 12, hillTop - 18 + (k % 3) * 4, ID.firefly);
+
+    drawCloud(eng, w * 0.24, h * 0.16, 13, 4, ID.cloud);
+    drawCloud(eng, w * 0.72, h * 0.2, 16, 5, ID.cloud);
+  }
+
+  // =========================================================================
+  // 3. Starry Camp (Acampamento) — cozy fireside + aurora borealis!
+  // =========================================================================
+  function buildCampfire(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const groundY = Math.floor(h * 0.80);
+
+    for (let x = 0; x < w; x++) {
+      const ySurf = Math.floor(groundY + Math.sin(x * 0.045) * 3.5);
+      for (let y = ySurf; y < h; y++) {
+        if (y > h - 7) eng.setCell(x, y, ID.rock);
+        else if (y < ySurf + 2) eng.setCell(x, y, ID.grass);
+        else eng.setCell(x, y, ID.dirt);
+      }
+      if (Math.random() < 0.05) eng.setCell(x, ySurf - 1, Math.random() < 0.35 ? ID.mushroom : ID.flower);
+    }
+
+    drawPine(eng, Math.floor(w * 0.12), groundY, 16);
+    drawPine(eng, Math.floor(w * 0.21), groundY + 1, 20);
+    drawPine(eng, Math.floor(w * 0.78), groundY + 1, 19);
+    drawPine(eng, Math.floor(w * 0.88), groundY, 15);
+
+    // Shimmering Aurora ribbons in the northern starry sky!
+    for (let x = Math.floor(w * 0.22); x < Math.floor(w * 0.78); x += 2) {
+      const ay = Math.floor(h * 0.14 + Math.sin(x * 0.05) * 5);
+      for (let dy = 0; dy < 5; dy++) {
+        if (Math.random() < 0.65) eng.setCell(x, ay + dy, ID.aurora);
+      }
+    }
+
+    // Cozy cloth tent on the left
+    const tentX = Math.floor(w * 0.34);
+    for (let ty = 0; ty < 11; ty++) {
+      const half = 11 - ty;
+      eng.setCell(tentX - half, groundY - ty, ID.cloth);
+      eng.setCell(tentX - half + 1, groundY - ty, ID.cloth);
+      eng.setCell(tentX + half, groundY - ty, ID.cloth);
+      eng.setCell(tentX + half - 1, groundY - ty, ID.cloth);
+    }
+    eng.setCell(tentX, groundY - 7, ID.battery);
+    eng.setCell(tentX, groundY - 6, ID.lamp);
+
+    // Stone-ringed campfire with roasting marshmallows
+    const fireX = Math.floor(w * 0.54);
+    fillRect(eng, fireX - 5, groundY - 2, fireX - 4, groundY, ID.rock, false);
+    fillRect(eng, fireX + 4, groundY - 2, fireX + 5, groundY, ID.rock, false);
+    fillRect(eng, fireX - 3, groundY - 1, fireX + 3, groundY, ID.charcoal, false);
+    fillRect(eng, fireX - 2, groundY - 2, fireX + 2, groundY - 2, ID.torch, false);
+    fillRect(eng, fireX - 3, groundY - 5, fireX - 2, groundY - 4, ID.marshmallow, false);
+    fillRect(eng, fireX + 2, groundY - 5, fireX + 3, groundY - 4, ID.marshmallow, false);
+
+    eng.setCell(fireX - 9, groundY - 2, ID.human);
+    eng.setCell(fireX + 9, groundY - 2, ID.human);
+    for (let k = 0; k < 14; k++) {
+      eng.setCell(
+        Math.floor(w * (0.14 + Math.random() * 0.72)),
+        Math.floor(h * (0.36 + Math.random() * 0.36)),
+        ID.firefly
+      );
+    }
+    eng.setCell(Math.floor(w * 0.68), groundY - 2, ID.frog);
+  }
+
+  // =========================================================================
+  // 4. Cozy Aquarium (Aquário) — with growing coral reef, kelp & turtles!
+  // =========================================================================
+  function buildAquarium(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const left = Math.floor(w * 0.16);
+    const right = Math.floor(w * 0.84);
+    const top = Math.floor(h * 0.24);
+    const bot = Math.floor(h * 0.86);
+    const waterTop = top + 9;
+
+    fillRect(eng, left - 4, bot + 1, right + 4, bot + 6, ID.wood, false);
+    fillRect(eng, left, top, left + 1, bot, ID.reinforced_glass, false);
+    fillRect(eng, right - 1, top, right, bot, ID.reinforced_glass, false);
+    fillRect(eng, left, bot - 1, right, bot, ID.reinforced_glass, false);
+
+    for (let x = left + 2; x < right - 1; x++) {
+      const sandH = 6 + Math.floor(Math.sin(x * 0.12) * 2.5);
+      fillRect(eng, x, bot - 1 - sandH, x, bot - 2, ID.sand, false);
+      fillRect(eng, x, waterTop, x, bot - 2 - sandH, ID.salt_water, false);
+    }
+
+    // Vibrant coral reefs, crystals & kelp fronds
+    const c1 = Math.floor(w * 0.30);
+    const c2 = Math.floor(w * 0.68);
+    fillCircle(eng, c1, bot - 8, 4, ID.rock, 0.9, false);
+    eng.setCell(c1, bot - 12, ID.coral);
+    eng.setCell(c1 + 2, bot - 11, ID.coral);
+    eng.setCell(c1 - 2, bot - 11, ID.crystal);
+    fillCircle(eng, c2, bot - 9, 5, ID.rock, 0.9, false);
+    eng.setCell(c2 - 1, bot - 14, ID.coral);
+    eng.setCell(c2 + 2, bot - 13, ID.coral);
+
+    for (let k = 0; k < 6; k++) {
+      const ax = left + 10 + Math.floor(((right - left - 20) / 5) * k);
+      fillRect(eng, ax, bot - 17, ax, bot - 9, k % 2 === 0 ? ID.kelp : ID.algae, false);
+    }
+
+    for (let k = 0; k < 12; k++) {
+      const fx = left + 8 + Math.floor(Math.random() * (right - left - 16));
+      const fy = waterTop + 5 + Math.floor(Math.random() * (bot - waterTop - 20));
+      eng.setCell(fx, fy, ID.fish);
+    }
+    eng.setCell(Math.floor(w * 0.50), waterTop + 14, ID.turtle);
+    eng.setCell(Math.floor(w * 0.45), bot - 9, ID.crab);
+    eng.setCell(Math.floor(w * 0.56), bot - 9, ID.crab);
+    eng.setCell(Math.floor(w * 0.38), waterTop - 1, ID.duck);
+    eng.setCell(Math.floor(w * 0.60), waterTop - 1, ID.duck);
+
+    eng.setCell(Math.floor(w * 0.50), top - 4, ID.spout);
+    fillRect(eng, left + 8, top - 8, right - 8, top - 8, ID.wire, false);
+    eng.setCell(left + 8, top - 7, ID.battery);
+    eng.setCell(Math.floor(w * 0.32), top - 7, ID.lamp);
+    eng.setCell(Math.floor(w * 0.68), top - 7, ID.lamp);
+  }
+
+  // =========================================================================
+  // 5. Volcano (Vulcão)
+  // =========================================================================
+  function buildVolcano(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const peakX = Math.floor(w * 0.44);
+    const peakY = Math.floor(h * 0.34);
+    const baseY = Math.floor(h * 0.86);
+
+    for (let x = 0; x < w; x++) {
+      const dist = Math.abs(x - peakX);
+      const slope = Math.max(0, 1 - dist / (w * 0.34));
+      const mountainY = Math.floor(baseY - Math.pow(slope, 1.15) * (baseY - peakY));
+      const craterW = 6;
+
+      for (let y = mountainY; y < h; y++) {
+        if (dist <= craterW && y < h - 10) continue;
+        if (y < mountainY + 2 && x < peakX - 10 && mountainY < h * 0.62) eng.setCell(x, y, ID.snow);
+        else if (y < mountainY + 2 && x > peakX + w * 0.25) eng.setCell(x, y, ID.grass);
+        else if (y < mountainY + 6 && x > peakX + w * 0.25) eng.setCell(x, y, ID.dirt);
+        else eng.setCell(x, y, y > h - 8 ? ID.obsidian : ID.granite);
+      }
+    }
+
+    fillCircle(eng, peakX, h - 14, 13, ID.lava, 1, false);
+    fillRect(eng, peakX - 4, peakY + 4, peakX + 4, h - 12, ID.lava, false);
+    fillRect(eng, peakX - 3, h - 8, peakX + 3, h - 6, ID.heater, false);
+
+    drawCloud(eng, peakX, peakY - 12, 16, 4, ID.ash_cloud);
+    for (let k = 0; k < 16; k++) {
+      eng.setCell(peakX - 4 + Math.floor(Math.random() * 9), peakY - 2 - Math.floor(Math.random() * 14), ID.smoke);
+    }
+
+    const vilX = Math.floor(w * 0.78);
+    fillRect(eng, vilX - 14, baseY - 2, vilX - 4, baseY + 4, ID.water, false);
+    fillRect(eng, vilX + 2, baseY - 9, vilX + 12, baseY - 1, ID.wood, false);
+    fillRect(eng, vilX + 4, baseY - 7, vilX + 10, baseY - 1, 0, false);
+    fillRect(eng, vilX + 6, baseY - 6, vilX + 8, baseY - 4, ID.glass, false);
+    for (let ry = 0; ry < 5; ry++) {
+      fillRect(eng, vilX + 1 + ry, baseY - 10 - ry, vilX + 13 - ry, baseY - 10 - ry, ID.brick, false);
+    }
+    eng.setCell(vilX - 1, baseY - 2, ID.human);
+    drawTree(eng, vilX + 18, baseY - 1, 10);
+  }
+
+  // =========================================================================
+  // 6. Cozy Kitchen (Cozinha)
+  // =========================================================================
+  function buildKitchen(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const floorY = Math.floor(h * 0.84);
+
+    fillRect(eng, 0, floorY, w - 1, h - 1, ID.brick, false);
+
+    const stoveL = Math.floor(w * 0.08);
+    const stoveR = Math.floor(w * 0.42);
+    const panY = floorY - 12;
+
+    fillRect(eng, stoveL, panY, stoveL + 3, floorY - 1, ID.brick, false);
+    fillRect(eng, stoveR - 3, panY, stoveR, floorY - 1, ID.brick, false);
+    fillRect(eng, stoveL + 4, panY + 1, stoveR - 4, panY + 1, ID.heater, false);
+    fillRect(eng, stoveL + 4, floorY - 4, stoveR - 4, floorY - 1, ID.charcoal, false);
+    fillRect(eng, stoveL + 6, floorY - 5, stoveR - 6, floorY - 5, ID.ember, false);
+    fillRect(eng, stoveL - 1, panY - 1, stoveR + 1, panY, ID.iron, false);
+    fillRect(eng, stoveL - 1, panY - 6, stoveL, panY - 1, ID.iron, false);
+    fillRect(eng, stoveR, panY - 6, stoveR + 1, panY - 1, ID.iron, false);
+
+    fillRect(eng, stoveL + 4, panY - 4, stoveL + 11, panY - 2, ID.dough, false);
+    fillRect(eng, stoveL + 15, panY - 3, stoveL + 21, panY - 2, ID.egg, false);
+    fillRect(eng, stoveR - 12, panY - 3, stoveR - 4, panY - 2, ID.popcorn_kernel, false);
+
+    const shelfL = Math.floor(w * 0.50);
+    const shelfR = Math.floor(w * 0.92);
+    const shelf1Y = Math.floor(h * 0.42);
+    const shelf2Y = Math.floor(h * 0.66);
+
+    fillRect(eng, shelfL, shelf1Y, shelfR, shelf1Y + 2, ID.wood, false);
+    fillRect(eng, shelfL, shelf2Y, shelfR, shelf2Y + 2, ID.wood, false);
+
+    const jarItemsTop = [ID.flour, ID.soda, ID.milk, ID.coffee_powder];
+    const jarItemsBot = [ID.tomato, ID.marshmallow, ID.chocolate, ID.cheese];
+
+    function buildJar(jx, jy, itemId) {
+      const jw = 9, jh = 11;
+      fillRect(eng, jx, jy - jh, jx, jy - 1, ID.glass, false);
+      fillRect(eng, jx + jw, jy - jh, jx + jw, jy - 1, ID.glass, false);
+      fillRect(eng, jx, jy - 1, jx + jw, jy - 1, ID.glass, false);
+      fillRect(eng, jx + 1, jy - jh + 3, jx + jw - 1, jy - 2, itemId, false);
+    }
+
+    const span = shelfR - shelfL - 12;
+    for (let k = 0; k < 4; k++) {
+      const jx = shelfL + 2 + Math.floor((span / 3) * k);
+      buildJar(jx, shelf1Y, jarItemsTop[k]);
+      buildJar(jx, shelf2Y, jarItemsBot[k]);
+    }
+
+    eng.setCell(Math.floor(w * 0.46), floorY - 1, ID.human);
+  }
+
+  // =========================================================================
+  // 7. Stormy Coast (Tempestade) — Copper roof oxidizes in real storm rain!
+  // =========================================================================
+  function buildStorm(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const seaY = Math.floor(h * 0.74);
+
+    for (let x = 0; x < w; x++) {
+      let topY;
+      if (x < w * 0.45) topY = Math.floor(h * 0.64 + Math.sin(x * 0.08) * 2);
+      else if (x < w * 0.56) topY = Math.floor(h * 0.64 + ((x - w * 0.45) / (w * 0.11)) * (h * 0.24));
+      else topY = Math.floor(h * 0.88);
+      for (let y = topY; y < h; y++) {
+        eng.setCell(x, y, y < topY + 2 && x < w * 0.45 ? ID.grass : ID.rock);
+      }
+      if (topY > seaY) {
+        for (let y = seaY; y < topY; y++) eng.setCell(x, y, ID.salt_water);
+      }
+    }
+
+    const hx = Math.floor(w * 0.24);
+    const hy = Math.floor(h * 0.64);
+    fillRect(eng, hx - 10, hy - 16, hx + 10, hy - 1, ID.brick, false);
+    fillRect(eng, hx - 8, hy - 14, hx + 8, hy - 1, 0, false);
+    fillRect(eng, hx - 10, hy - 10, hx - 10, hy - 6, ID.glass, false);
+    fillRect(eng, hx + 10, hy - 10, hx + 10, hy - 6, ID.glass, false);
+    // Gleaming copper roof that oxidizes into patina in the rain!
+    for (let ry = 0; ry < 7; ry++) {
+      fillRect(eng, hx - 11 + ry, hy - 17 - ry, hx + 11 - ry, hy - 17 - ry, ID.copper, false);
+    }
+    fillRect(eng, hx, hy - 32, hx, hy - 16, ID.copper, false);
+    fillRect(eng, hx, hy - 15, hx, hy - 11, ID.wire, false);
+    fillRect(eng, hx - 5, hy - 11, hx + 5, hy - 11, ID.wire, false);
+    fillRect(eng, hx - 5, hy - 10, hx - 4, hy - 9, ID.lamp, false);
+    fillRect(eng, hx + 4, hy - 10, hx + 5, hy - 9, ID.lamp, false);
+    eng.setCell(hx, hy - 12, ID.battery);
+    eng.setCell(hx - 2, hy - 2, ID.human);
+
+    for (let k = 0; k < 4; k++) {
+      eng.setCell(Math.floor(w * (0.64 + k * 0.08)), seaY + 6 + (k % 2) * 3, ID.fish);
+    }
+
+    drawCloud(eng, w * 0.22, h * 0.14, 18, 5, ID.storm_cloud);
+    drawCloud(eng, w * 0.50, h * 0.12, 22, 6, ID.storm_cloud);
+    drawCloud(eng, w * 0.78, h * 0.16, 18, 5, ID.rain_cloud);
+    eng.addWind(w * 0.5, h * 0.25, 2.2, 0.1, 35, false);
+  }
+
+  // =========================================================================
+  // 8. Fireworks & Toys Lab (Oficina & Fogos)
+  // =========================================================================
+  function buildWorkshop(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const floorY = Math.floor(h * 0.86);
+
+    fillRect(eng, 0, floorY, w - 1, h - 1, ID.wall, false);
+
+    const lx = Math.floor(w * 0.18);
+    const clonerY = Math.floor(h * 0.28);
+    eng.setCell(lx, clonerY, ID.cloner);
+    eng.setCellMeta(lx, clonerY, ID.gold);
+    eng.setCell(lx + 1, clonerY, ID.cloner);
+    eng.setCellMeta(lx + 1, clonerY, ID.glitter);
+
+    fillRect(eng, lx - 4, floorY - 3, lx + 6, floorY - 2, ID.spring, false);
+    fillRect(eng, lx + 12, floorY - 12, lx + 13, floorY - 4, ID.portal_blue, false);
+
+    const cx = Math.floor(w * 0.50);
+    fillRect(eng, cx - 3, Math.floor(h * 0.25), cx + 3, Math.floor(h * 0.26), ID.portal_orange, false);
+
+    const bowlY = floorY - 2;
+    fillRect(eng, cx - 10, bowlY - 14, cx - 10, bowlY, ID.glass, false);
+    fillRect(eng, cx + 10, bowlY - 14, cx + 10, bowlY, ID.glass, false);
+    fillRect(eng, cx - 10, bowlY, cx + 10, bowlY, ID.glass, false);
+
+    const fx = Math.floor(w * 0.66);
+    const fy = Math.floor(h * 0.62);
+    fillRect(eng, fx, fy - 3, fx + 1, fy + 2, ID.fan, false);
+    eng.setCell(fx - 1, fy, ID.battery);
+    fillRect(eng, fx + 5, fy + 2, fx + 11, fy + 3, ID.glass, false);
+    fillRect(eng, fx + 5, fy - 1, fx + 5, fy + 2, ID.glass, false);
+    fillRect(eng, fx + 11, fy - 1, fx + 11, fy + 2, ID.glass, false);
+    fillRect(eng, fx + 6, fy, fx + 10, fy + 1, ID.soap, false);
+
+    const rx = Math.floor(w * 0.84);
+    fillRect(eng, rx - 4, floorY - 4, rx + 4, floorY - 1, ID.brick, false);
+    eng.setCell(rx, floorY - 5, ID.firework);
+    eng.setCell(rx - 2, floorY - 5, ID.firework);
+    eng.setCell(rx + 2, floorY - 5, ID.firework);
+    eng.setCell(cx - 18, floorY - 10, ID.balloon);
+    eng.setCell(cx + 18, floorY - 10, ID.balloon);
+
+    fillRect(eng, rx - 8, Math.floor(h * 0.42), rx + 6, Math.floor(h * 0.42), ID.wire, false);
+    eng.setCell(rx - 8, Math.floor(h * 0.42) + 1, ID.battery);
+    eng.setCell(rx - 4, Math.floor(h * 0.42) + 1, ID.lamp);
+    eng.setCell(rx, Math.floor(h * 0.42) + 1, ID.lamp);
+    eng.setCell(rx + 4, Math.floor(h * 0.42) + 1, ID.lamp);
+  }
+
+  // =========================================================================
+  // 9. Blast & Shockwave Range (Campo de Explosões) — Test shockwaves & cover!
+  // =========================================================================
+  function buildBlastRange(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const floorY = Math.floor(h * 0.82);
+
+    // Desert ground + bedrock
+    fillRect(eng, 0, floorY, w - 1, h - 1, ID.granite, false);
+    fillRect(eng, 0, floorY - 4, w - 1, floorY, ID.sand, false);
+
+    // Left: Reinforced Concrete Bunker with Armored Glass window & observer
+    const bx = Math.floor(w * 0.14);
+    fillRect(eng, bx - 10, floorY - 18, bx + 10, floorY - 4, ID.concrete, false);
+    fillRect(eng, bx - 7, floorY - 15, bx + 7, floorY - 4, 0, false);
+    fillRect(eng, bx + 8, floorY - 14, bx + 10, floorY - 9, ID.reinforced_glass, false);
+    // Fragile glass lamp behind bunker stays shielded by blast shadow!
+    fillRect(eng, bx - 16, floorY - 14, bx - 15, floorY - 5, ID.glass, false);
+    eng.setCell(bx, floorY - 5, ID.human);
+
+    // Center: Explosive Test Pad (TNT + Fuse + C4)
+    const tx = Math.floor(w * 0.44);
+    fillRect(eng, tx - 6, floorY - 5, tx + 6, floorY - 4, ID.steel, false);
+    fillRect(eng, tx - 3, floorY - 10, tx + 3, floorY - 6, ID.tnt, false);
+    fillRect(eng, tx - 3, floorY - 11, tx - 3, floorY - 13, ID.fuse, false);
+
+    // Right-Center: Deep Water Basin (dramatic shockwave splash & tidal wave!)
+    const poolL = Math.floor(w * 0.54);
+    const poolR = Math.floor(w * 0.72);
+    fillRect(eng, poolL - 1, floorY - 4, poolR + 1, floorY + 7, ID.concrete, false);
+    fillRect(eng, poolL, floorY - 4, poolR, floorY + 5, ID.water, false);
+
+    // Far Right: Multi-story Brick & Glass Target Tower (shatters dynamically!)
+    const twx = Math.floor(w * 0.82);
+    for (let floor = 0; floor < 3; floor++) {
+      const fy = floorY - 5 - floor * 11;
+      fillRect(eng, twx - 7, fy - 10, twx - 6, fy, ID.brick, false);
+      fillRect(eng, twx + 6, fy - 10, twx + 7, fy, ID.brick, false);
+      fillRect(eng, twx - 5, fy - 8, twx - 5, fy - 2, ID.glass, false);
+      fillRect(eng, twx + 5, fy - 8, twx + 5, fy - 2, ID.glass, false);
+      fillRect(eng, twx - 7, fy - 10, twx + 7, fy - 9, ID.wood, false);
+    }
+    // Copper dish on roof
+    fillRect(eng, twx - 4, floorY - 38, twx + 4, floorY - 37, ID.copper, false);
+  }
+
+  function load(eng, dioramaId) {
+    eng.clear();
+    switch (dioramaId) {
+      case 'nuclear':  buildNuclearPlant(eng); break;
+      case 'island':   buildIsland(eng); break;
+      case 'campfire': buildCampfire(eng); break;
+      case 'aquarium': buildAquarium(eng); break;
+      case 'volcano':  buildVolcano(eng); break;
+      case 'kitchen':  buildKitchen(eng); break;
+      case 'storm':    buildStorm(eng); break;
+      case 'workshop': buildWorkshop(eng); break;
+      case 'blast':    buildBlastRange(eng); break;
+      case 'blank':
+      default:
+        break;
+    }
+  }
+
+  return {
+    LIST,
+    load
+  };
+})();
