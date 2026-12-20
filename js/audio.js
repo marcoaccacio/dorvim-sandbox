@@ -416,6 +416,80 @@ window.DorvimAudio = (function () {
     osc.stop(t + 0.014);
   }
 
+  // Organic water droplet splash & bubbly plop
+  function playSplash() {
+    const c = ensureContext();
+    if (!c || !canPlay('splash', 110)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    const f0 = 260 + Math.random() * 190;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 1.85, t + 0.055);
+    gain.gain.setValueAtTime(0.036, t);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.068);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.072);
+
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1100 + Math.random() * 600;
+    filter.Q.value = 1.4;
+    const nGain = c.createGain();
+    nGain.gain.setValueAtTime(0.028, t);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.075);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(masterGain);
+    src.start(t, Math.random() * 0.5, 0.08);
+  }
+
+  // Effervescent fizz (baking soda + vinegar, mentos + soda, electrolysis)
+  function playFizz() {
+    const c = ensureContext();
+    if (!c || !canPlay('fizz', 120)) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 3400 + Math.random() * 900;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.032, t);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.13);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(t, Math.random() * 0.5, 0.14);
+  }
+
+  // Joyful bright discovery sparkle for the Reaction Almanac
+  function playDiscover() {
+    const c = ensureContext();
+    if (!c || !canPlay('discover', 400)) return;
+    const t = c.currentTime;
+    const freqs = [523.25, 659.25, 783.99, 1046.5];
+    freqs.forEach((f, idx) => {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      const at = t + idx * 0.048;
+      osc.frequency.setValueAtTime(f, at);
+      gain.gain.setValueAtTime(0.001, at);
+      gain.gain.linearRampToValueAtTime(0.075, at + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0008, at + 0.22);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(at);
+      osc.stop(at + 0.24);
+    });
+  }
+
   return {
     ensureContext,
     isMuted,
@@ -434,6 +508,9 @@ window.DorvimAudio = (function () {
     playBounce,
     playGrab,
     playShatter,
-    playGeiger
+    playGeiger,
+    playSplash,
+    playFizz,
+    playDiscover
   };
 })();

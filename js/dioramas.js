@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Dorvim Sandbox — 10 Handcrafted Playable Dioramas
-   Includes fully working Nuclear Power Plant, Blast Range & enriched worlds
+   Dorvim Sandbox — 13 Handcrafted Playable Dioramas
+   Includes Hydroelectric Dam, Chemistry Lab, Living Terrarium & Nuclear Plant
    ========================================================================== */
 
 window.DorvimDioramas = (function () {
@@ -8,16 +8,19 @@ window.DorvimDioramas = (function () {
   const ID = E.ID;
 
   const LIST = [
-    { id: 'blank',    i18n: 'diorama_blank',    colors: ['#1a1e28', '#242936', '#1a1e28'] },
-    { id: 'nuclear',  i18n: 'diorama_nuclear',  colors: ['#3ea8f5', '#82d896', '#9a9e9a'] },
-    { id: 'island',   i18n: 'diorama_island',   colors: ['#74b2cc', '#69a85d', '#d8b578'] },
-    { id: 'campfire', i18n: 'diorama_campfire', colors: ['#141d34', '#5ee8b6', '#f29c44'] },
-    { id: 'aquarium', i18n: 'diorama_aquarium', colors: ['#4a9ec6', '#ec747a', '#e8a258'] },
-    { id: 'volcano',  i18n: 'diorama_volcano',  colors: ['#797673', '#eb6424', '#d8e3eb'] },
-    { id: 'kitchen',  i18n: 'diorama_kitchen',  colors: ['#b25e48', '#d09e5c', '#e6d3b2'] },
-    { id: 'storm',    i18n: 'diorama_storm',    colors: ['#565f70', '#d07e50', '#4f9ec6'] },
-    { id: 'workshop', i18n: 'diorama_workshop', colors: ['#54b0f2', '#e0864e', '#e2c052'] },
-    { id: 'blast',    i18n: 'diorama_blast',    colors: ['#cc483e', '#949692', '#4a9ec8'] }
+    { id: 'blank',     i18n: 'diorama_blank',     colors: ['#161518', '#222026', '#161518'] },
+    { id: 'hydro',     i18n: 'diorama_hydro',     colors: ['#3496d8', '#84a87c', '#9a9e9a'] },
+    { id: 'chemlab',   i18n: 'diorama_chemlab',   colors: ['#94e244', '#f4f6f8', '#5ec8e8'] },
+    { id: 'terrarium', i18n: 'diorama_terrarium', colors: ['#52b4de', '#64a858', '#f2c83c'] },
+    { id: 'nuclear',   i18n: 'diorama_nuclear',   colors: ['#3ea8f5', '#82d896', '#9a9e9a'] },
+    { id: 'island',    i18n: 'diorama_island',    colors: ['#74b2cc', '#69a85d', '#d8b578'] },
+    { id: 'campfire',  i18n: 'diorama_campfire',  colors: ['#141d34', '#5ee8b6', '#f29c44'] },
+    { id: 'aquarium',  i18n: 'diorama_aquarium',  colors: ['#4a9ec6', '#ec747a', '#e8a258'] },
+    { id: 'volcano',   i18n: 'diorama_volcano',   colors: ['#797673', '#eb6424', '#d8e3eb'] },
+    { id: 'kitchen',   i18n: 'diorama_kitchen',   colors: ['#b25e48', '#d09e5c', '#e6d3b2'] },
+    { id: 'storm',     i18n: 'diorama_storm',     colors: ['#565f70', '#d07e50', '#4f9ec6'] },
+    { id: 'workshop',  i18n: 'diorama_workshop',  colors: ['#54b0f2', '#e0864e', '#e2c052'] },
+    { id: 'blast',     i18n: 'diorama_blast',     colors: ['#cc483e', '#949692', '#4a9ec8'] }
   ];
 
   function fillRect(eng, x0, y0, x1, y1, elemId, onlyEmpty) {
@@ -749,18 +752,259 @@ window.DorvimDioramas = (function () {
     fillRect(eng, twx - 4, floorY - 38, twx + 4, floorY - 37, ID.copper, false);
   }
 
+  // =========================================================================
+  // 10. HYDROELECTRIC DAM & U-TUBE (Usina Hidrelétrica)
+  //     Showcases hydrostatic pressure jets, spinning water wheels powering
+  //     a village, floating corks/ducks, and a live U-Tube communicating vessel!
+  // =========================================================================
+  function buildHydroDam(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const floorY = Math.floor(h * 0.85);
+    const damX = Math.floor(w * 0.34);
+    const damTop = Math.floor(h * 0.28);
+
+    // Mountain bedrock & river channel floor
+    fillRect(eng, 0, floorY, w - 1, h - 1, ID.granite, false);
+    fillRect(eng, 0, damTop + 4, 3, floorY, ID.rock, false);
+    // Concrete Dam Wall (tapered thick base -> narrower top!)
+    for (let y = damTop; y <= floorY; y++) {
+      const u = (y - damTop) / Math.max(1, floorY - damTop);
+      const thick = Math.round(3 + u * 6);
+      fillRect(eng, damX, y, damX + thick, y, ID.concrete, false);
+    }
+
+    // Carve pressurized lower spillway jet opening!
+    const jetY = Math.floor(h * 0.67);
+    fillRect(eng, damX, jetY, damX + 10, jetY + 2, 0, false);
+
+    // Fill Deep Reservoir on the left with high-pressure water + continuous mountain spring!
+    fillRect(eng, 4, damTop + 5, damX - 1, floorY - 1, ID.water, false);
+    fillRect(eng, 5, damTop - 4, 9, damTop - 4, ID.spout, false);
+    // Floating ducks, corks & ice chunks bobbing on reservoir waves!
+    eng.setCell(Math.floor(w * 0.14), damTop + 3, ID.duck);
+    eng.setCell(Math.floor(w * 0.24), damTop + 3, ID.duck);
+    fillRect(eng, Math.floor(w * 0.18), damTop + 3, Math.floor(w * 0.20), damTop + 4, ID.cork, false);
+    fillRect(eng, Math.floor(w * 0.08), damTop + 3, Math.floor(w * 0.10), damTop + 4, ID.ice_chunk, false);
+
+    // Spinning Hydroelectric Water Wheels right in the parabolic spillway stream!
+    const ww1X = damX + 18;
+    const ww1Y = Math.floor(h * 0.72);
+    const ww2X = damX + 30;
+    const ww2Y = Math.floor(h * 0.77);
+    fillRect(eng, ww1X - 2, ww1Y - 2, ww1X + 2, ww1Y + 2, ID.water_wheel, false);
+    fillRect(eng, ww2X - 2, ww2Y - 2, ww2X + 2, ww2Y + 2, ID.water_wheel, false);
+
+    // River catch basin + overflow drain so downstream stays lively & never floods!
+    fillRect(eng, damX + 8, floorY - 2, Math.floor(w * 0.66), floorY - 1, ID.sand, false);
+    fillRect(eng, Math.floor(w * 0.63), floorY - 4, Math.floor(w * 0.63), floorY - 2, ID.void, false);
+
+    // Overhead Power Lines from Water Wheels to Cozy Riverside Cabin!
+    const houseL = Math.floor(w * 0.50);
+    const houseR = Math.floor(w * 0.62);
+    const houseTop = Math.floor(h * 0.52);
+    // Concrete piers holding house above river
+    fillRect(eng, houseL, houseTop + 12, houseL + 1, floorY - 1, ID.concrete, false);
+    fillRect(eng, houseR - 1, houseTop + 12, houseR, floorY - 1, ID.concrete, false);
+    // Brick house with glass window & copper roof
+    fillRect(eng, houseL, houseTop, houseR, houseTop + 12, ID.brick, false);
+    fillRect(eng, houseL + 2, houseTop + 2, houseR - 2, houseTop + 10, 0, false);
+    fillRect(eng, houseL + 5, houseTop + 4, houseR - 5, houseTop + 8, ID.glass, false);
+    for (let ry = 0; ry < 5; ry++) {
+      fillRect(eng, houseL - 1 + ry, houseTop - 1 - ry, houseR + 1 - ry, houseTop - 1 - ry, ID.copper, false);
+    }
+    // Wire from water wheel up into house lamps + incandescent tungsten bulb!
+    fillRect(eng, ww1X, houseTop - 8, ww1X, ww1Y - 3, ID.wire, false);
+    fillRect(eng, ww1X, houseTop - 8, houseL + 4, houseTop - 8, ID.wire, false);
+    fillRect(eng, houseL + 4, houseTop - 8, houseL + 4, houseTop + 2, ID.wire, false);
+    fillRect(eng, houseL + 3, houseTop + 2, houseR - 3, houseTop + 2, ID.wire, false);
+    fillRect(eng, houseL + 4, houseTop + 3, houseL + 5, houseTop + 3, ID.lamp, false);
+    fillRect(eng, houseR - 5, houseTop + 3, houseR - 4, houseTop + 3, ID.lamp, false);
+    eng.setCell(Math.floor((houseL + houseR) * 0.5), houseTop + 3, ID.tungsten);
+    eng.setCell(houseL + 6, houseTop + 9, ID.human);
+
+    // RIGHT SIDE: Sleek Crystal-Clear Glass U-TUBE Communicating Vessel Demo!
+    // Left arm starts tall, right arm starts low -> watch Pascal's Law equalize them LIVE!
+    const uL = Math.floor(w * 0.77);
+    const uR = Math.floor(w * 0.89);
+    const uTop = Math.floor(h * 0.40);
+    const uBot = floorY - 2;
+    const armW = 4;
+    fillRect(eng, uL, uTop, uL + 1, uBot, ID.reinforced_glass, false);
+    fillRect(eng, uR - 1, uTop, uR, uBot, ID.reinforced_glass, false);
+    fillRect(eng, uL, uBot - 1, uR, uBot, ID.reinforced_glass, false);
+    // Clean hollow-frame U-tube divider (air inside, glass walls!) so it looks like real lab glassware!
+    const divL = uL + armW + 2;
+    const divR = uR - armW - 2;
+    const divBot = uBot - 5;
+    fillRect(eng, divL, uTop, divL + 1, divBot, ID.reinforced_glass, false);
+    fillRect(eng, divR - 1, uTop, divR, divBot, ID.reinforced_glass, false);
+    fillRect(eng, divL, divBot - 1, divR, divBot, ID.reinforced_glass, false);
+    // Tall water in left arm, shallow in right arm -> equalizes smoothly right before your eyes!
+    fillRect(eng, uL + 2, uTop + 5, divL - 1, uBot - 2, ID.water, false);
+    fillRect(eng, divL, divBot + 1, divR, uBot - 2, ID.water, false);
+    fillRect(eng, divR + 1, uBot - 8, uR - 2, uBot - 2, ID.water, false);
+
+    drawCloud(eng, w * 0.18, h * 0.12, 14, 4, ID.rain_cloud);
+    drawCloud(eng, w * 0.60, h * 0.13, 12, 3, ID.cloud);
+  }
+
+  // =========================================================================
+  // 11. CHEMISTRY & ALCHEMY LAB (Lab de Química)
+  //     4 live Sandboxels chemistry stations: Electrolysis (H2+O2), Vinegar +
+  //     Baking Soda Volcano, Mentos + Soda Geyser & Gallium/Mercury/Soup!
+  // =========================================================================
+  function buildChemLab(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const benchY = Math.floor(h * 0.80);
+
+    // Lab tiled concrete floor + sturdy oak bench
+    fillRect(eng, 0, benchY + 6, w - 1, h - 1, ID.concrete, false);
+    fillRect(eng, 0, benchY, w - 1, benchY + 5, ID.wood, false);
+
+    function makeBeaker(cx, bw, bh) {
+      const l = cx - bw, r = cx + bw, top = benchY - bh;
+      fillRect(eng, l, top, l + 1, benchY - 1, ID.reinforced_glass, false);
+      fillRect(eng, r - 1, top, r, benchY - 1, ID.reinforced_glass, false);
+      fillRect(eng, l, benchY - 2, r, benchY - 1, ID.reinforced_glass, false);
+      return { l: l + 2, r: r - 2, top, bot: benchY - 3 };
+    }
+
+    // Station 1: Electrolysis Cell (Salt Water + Battery -> H2 & O2 gas bubbles!)
+    const b1 = makeBeaker(Math.floor(w * 0.14), 13, 26);
+    fillRect(eng, b1.l, b1.top + 8, b1.r, b1.bot, ID.salt_water, false);
+    fillRect(eng, b1.l + 3, b1.top - 1, b1.l + 4, b1.bot - 4, ID.copper, false);
+    fillRect(eng, b1.r - 4, b1.top - 1, b1.r - 3, b1.bot - 4, ID.copper, false);
+    fillRect(eng, b1.l + 3, b1.top - 2, b1.r - 3, b1.top - 2, ID.wire, false);
+    eng.setCell(Math.floor((b1.l + b1.r) * 0.5), b1.top - 3, ID.battery);
+
+    // Station 2: Baking Soda + Vinegar Foam Volcano (erupting!)
+    const b2 = makeBeaker(Math.floor(w * 0.38), 14, 24);
+    fillRect(eng, b2.l, b2.bot - 6, b2.r, b2.bot, ID.baking_soda, false);
+    fillRect(eng, b2.l + 2, b2.top + 4, b2.r - 2, b2.top + 11, ID.vinegar, false);
+
+    // Station 3: Soda Bottle + Mentos Geyser ready to drop!
+    const b3 = makeBeaker(Math.floor(w * 0.62), 11, 32);
+    fillRect(eng, b3.l, b3.top + 7, b3.r, b3.bot, ID.soda, false);
+    // Mentos perched right at bottle neck (click/grab or watch it drop!)
+    fillRect(eng, b3.l + 3, b3.top - 6, b3.r - 3, b3.top - 4, ID.mentos, false);
+
+    // Station 4: Mercury + Floating Iron/Water + Warm Gallium + Primordial Soup!
+    const b4 = makeBeaker(Math.floor(w * 0.85), 14, 24);
+    fillRect(eng, b4.l, b4.bot - 6, b4.r, b4.bot, ID.mercury, false);
+    fillRect(eng, b4.l, b4.bot - 12, b4.r, b4.bot - 7, ID.water, false);
+    fillRect(eng, b4.l, b4.bot - 16, b4.r, b4.bot - 13, ID.oil, false);
+
+    // Overhead shelf with Gallium ingot + Thermite ingredients (Rust + Aluminum)
+    const shelfY = Math.floor(h * 0.28);
+    fillRect(eng, Math.floor(w * 0.08), shelfY, Math.floor(w * 0.44), shelfY + 1, ID.wood, false);
+    fillRect(eng, Math.floor(w * 0.12), shelfY - 6, Math.floor(w * 0.18), shelfY - 1, ID.gallium, false);
+    fillRect(eng, Math.floor(w * 0.24), shelfY - 5, Math.floor(w * 0.29), shelfY - 1, ID.rust, false);
+    fillRect(eng, Math.floor(w * 0.33), shelfY - 5, Math.floor(w * 0.39), shelfY - 1, ID.aluminum, false);
+
+    // Overhead Primordial Soup dish + Tesla Coil!
+    const dishL = Math.floor(w * 0.68), dishR = Math.floor(w * 0.90);
+    fillRect(eng, dishL, shelfY - 8, dishL, shelfY, ID.glass, false);
+    fillRect(eng, dishR, shelfY - 8, dishR, shelfY, ID.glass, false);
+    fillRect(eng, dishL, shelfY, dishR, shelfY + 1, ID.glass, false);
+    fillRect(eng, dishL + 1, shelfY - 5, dishR - 1, shelfY - 1, ID.primordial_soup, false);
+    eng.setCell(Math.floor((dishL + dishR) * 0.5), shelfY - 14, ID.tesla);
+
+    // Lab Scientist + Ceiling Neon Tube!
+    eng.setCell(Math.floor(w * 0.50), benchY - 1, ID.human);
+  }
+
+  // =========================================================================
+  // 12. LIVING TERRARIUM (Terrário Vivo)
+  //     Cascading waterfall + sunflowers + wheat + cats, mice, chickens, bees,
+  //     flytraps, coral reef with sharks & bioluminescent jellyfish!
+  // =========================================================================
+  function buildTerrarium(eng) {
+    const w = eng.getWidth();
+    const h = eng.getHeight();
+    const waterY = Math.floor(h * 0.72);
+
+    // Tiered rocky cliff on left -> lush meadow center -> deep reef lagoon right
+    for (let x = 0; x < w; x++) {
+      let surfY;
+      if (x < w * 0.22) surfY = Math.floor(h * 0.42 + Math.sin(x * 0.12) * 2);
+      else if (x < w * 0.30) surfY = Math.floor(h * 0.42 + ((x - w * 0.22) / (w * 0.08)) * (h * 0.22));
+      else if (x < w * 0.64) surfY = Math.floor(h * 0.64 + Math.sin(x * 0.06) * 2.5);
+      else if (x < w * 0.74) surfY = Math.floor(h * 0.64 + ((x - w * 0.64) / (w * 0.10)) * (h * 0.24));
+      else surfY = Math.floor(h * 0.88);
+
+      for (let y = surfY; y < h; y++) {
+        if (y > h - 7) eng.setCell(x, y, ID.granite);
+        else if (x < w * 0.28 && y < surfY + 10) eng.setCell(x, y, y < surfY + 2 ? ID.moss : ID.rock);
+        else if (x > w * 0.62 && y < surfY + 5) eng.setCell(x, y, ID.sand);
+        else if (y < surfY + 2 && surfY < waterY - 1) eng.setCell(x, y, ID.grass);
+        else eng.setCell(x, y, ID.dirt);
+      }
+      if (surfY > waterY) {
+        for (let y = waterY; y < surfY; y++) eng.setCell(x, y, ID.salt_water);
+      }
+    }
+
+    // Mountain waterfall pouring from left cliff down into meadow stream & lagoon!
+    const springX = Math.floor(w * 0.22);
+    const cliffY = Math.floor(h * 0.42);
+    // Rocky spring head with left lip channeling water cleanly over the right cliff edge!
+    fillRect(eng, springX - 4, cliffY - 5, springX - 3, cliffY + 1, ID.rock, false);
+    fillRect(eng, springX - 4, cliffY - 6, springX + 2, cliffY - 5, ID.rock, false);
+    fillRect(eng, springX - 2, cliffY - 4, springX + 1, cliffY - 4, ID.spout, false);
+    // Pre-seed initial waterfall curtain so it cascades from frame 1!
+    for (let dy = 0; dy < Math.floor(h * 0.20); dy++) {
+      const fx = springX + 1 + Math.floor(dy * 0.35);
+      fillRect(eng, fx, cliffY - 2 + dy, fx + 1, cliffY - 2 + dy, ID.water, true);
+    }
+    fillRect(eng, w - 3, waterY - 1, w - 1, waterY + 1, ID.void, false); // keeps ocean level steady
+
+    // Lush Flora: Trees, Sunflowers, Wheat patch, Bamboo & Flytrap!
+    drawTree(eng, Math.floor(w * 0.10), cliffY - 1, 10);
+    drawTree(eng, Math.floor(w * 0.54), Math.floor(h * 0.64), 12);
+    for (let k = 0; k < 4; k++) eng.setCell(Math.floor(w * (0.35 + k * 0.03)), Math.floor(h * 0.63), ID.sunflower);
+    for (let k = 0; k < 6; k++) eng.setCell(Math.floor(w * (0.44 + k * 0.015)), Math.floor(h * 0.63), ID.wheat);
+    eng.setCell(Math.floor(w * 0.32), Math.floor(h * 0.63), ID.carnivorous_plant);
+    eng.setCell(Math.floor(w * 0.60), Math.floor(h * 0.63), ID.carnivorous_plant);
+
+    // Thriving Land & Sky Creatures: Cat, Mouse, Chicken, Farmer, Bees, Butterflies, Birds!
+    eng.setCell(Math.floor(w * 0.42), Math.floor(h * 0.61), ID.human);
+    eng.setCell(Math.floor(w * 0.38), Math.floor(h * 0.61), ID.cat);
+    eng.setCell(Math.floor(w * 0.48), Math.floor(h * 0.61), ID.mouse);
+    eng.setCell(Math.floor(w * 0.51), Math.floor(h * 0.61), ID.chicken);
+    eng.setCell(Math.floor(w * 0.46), Math.floor(h * 0.61), ID.cheese);
+    for (let k = 0; k < 4; k++) eng.setCell(Math.floor(w * (0.34 + k * 0.05)), Math.floor(h * 0.46), ID.bee);
+    eng.setCell(Math.floor(w * 0.44), Math.floor(h * 0.35), ID.butterfly);
+    eng.setCell(Math.floor(w * 0.60), Math.floor(h * 0.28), ID.bird);
+
+    // Vibrant Ocean Reef: Coral, Kelp, Fish, Bioluminescent Jellyfish & Shark!
+    for (let k = 0; k < 4; k++) eng.setCell(Math.floor(w * (0.76 + k * 0.05)), Math.floor(h * 0.87), k % 2 === 0 ? ID.coral : ID.kelp);
+    for (let k = 0; k < 6; k++) eng.setCell(Math.floor(w * (0.75 + k * 0.035)), waterY + 5 + (k % 3) * 3, ID.fish);
+    eng.setCell(Math.floor(w * 0.82), waterY + 9, ID.jellyfish);
+    eng.setCell(Math.floor(w * 0.90), waterY + 8, ID.jellyfish);
+    eng.setCell(Math.floor(w * 0.86), waterY + 12, ID.shark);
+    eng.setCell(Math.floor(w * 0.78), waterY - 1, ID.duck);
+
+    drawCloud(eng, w * 0.30, h * 0.14, 14, 4, ID.cloud);
+    drawCloud(eng, w * 0.74, h * 0.16, 15, 4, ID.cloud);
+  }
+
   function load(eng, dioramaId) {
     eng.clear();
     switch (dioramaId) {
-      case 'nuclear':  buildNuclearPlant(eng); break;
-      case 'island':   buildIsland(eng); break;
-      case 'campfire': buildCampfire(eng); break;
-      case 'aquarium': buildAquarium(eng); break;
-      case 'volcano':  buildVolcano(eng); break;
-      case 'kitchen':  buildKitchen(eng); break;
-      case 'storm':    buildStorm(eng); break;
-      case 'workshop': buildWorkshop(eng); break;
-      case 'blast':    buildBlastRange(eng); break;
+      case 'hydro':     buildHydroDam(eng); break;
+      case 'chemlab':   buildChemLab(eng); break;
+      case 'terrarium': buildTerrarium(eng); break;
+      case 'nuclear':   buildNuclearPlant(eng); break;
+      case 'island':    buildIsland(eng); break;
+      case 'campfire':  buildCampfire(eng); break;
+      case 'aquarium':  buildAquarium(eng); break;
+      case 'volcano':   buildVolcano(eng); break;
+      case 'kitchen':   buildKitchen(eng); break;
+      case 'storm':     buildStorm(eng); break;
+      case 'workshop':  buildWorkshop(eng); break;
+      case 'blast':     buildBlastRange(eng); break;
       case 'blank':
       default:
         break;

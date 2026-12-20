@@ -16,19 +16,23 @@
         <span id="cursor-pip" class="cursor-pip"></span>
       </div>
 
-      <!-- Top-Left Minimal Readout -->
+      <!-- Non-blocking subtle first-action prompt (vanishes on first stroke!) -->
+      <div id="welcome-hint" class="welcome-hint" aria-hidden="true"></div>
+
+      <!-- Top-Left Crisp Technical Readout -->
       <div class="hud-top-left">
-        <div id="pause-pill" class="status-pill hidden">
+        <div id="fps-badge" class="fps-badge" title="FPS">60 fps</div>
+        <div id="pause-pill" class="status-tag pause-tag hidden">
           <span class="status-dot"></span>
           <span id="pause-label">PAUSADO</span>
         </div>
-        <div id="zerog-pill" class="status-pill zerog-pill hidden">
+        <div id="zerog-pill" class="status-tag zerog-tag hidden">
           <span id="zerog-label"></span>
         </div>
-        <div id="view-pill" class="status-pill view-pill hidden">
+        <div id="view-pill" class="status-tag view-tag hidden">
           <span id="view-label"></span>
         </div>
-        <div id="inspect-pill" class="inspect-pill hidden">
+        <div id="inspect-pill" class="inspect-tag hidden">
           <span id="inspect-swatch" class="inspect-swatch"></span>
           <span id="inspect-name" class="inspect-name"></span>
           <span id="inspect-temp" class="inspect-temp"></span>
@@ -36,61 +40,79 @@
         </div>
       </div>
 
-      <!-- Top-Right Tactile Icon Controls -->
+      <!-- Top-Right Tactile Studio Controls -->
       <div class="hud-top-right">
-        <div class="icon-cluster">
-          <button id="btn-pause" class="icon-btn" type="button" data-tip="tip_pause" aria-label="Pause"></button>
-          <button id="btn-step" class="icon-btn" type="button" data-tip="tip_step" aria-label="Step"></button>
-          <button id="btn-speed" class="icon-btn speed-btn" type="button" data-tip="tip_speed">1x</button>
-          <button id="btn-undo" class="icon-btn" type="button" data-tip="tip_undo" aria-label="Undo"></button>
-          <button id="btn-clear" class="icon-btn danger-hover" type="button" data-tip="tip_clear" aria-label="Clear"></button>
+        <div class="ctrl-group">
+          <button id="btn-pause" class="key-btn" type="button" data-tip="tip_pause" aria-label="Pause"></button>
+          <button id="btn-step" class="key-btn" type="button" data-tip="tip_step" aria-label="Step"></button>
+          <button id="btn-speed" class="key-btn mono-btn" type="button" data-tip="tip_speed">1x</button>
+          <button id="btn-undo" class="key-btn" type="button" data-tip="tip_undo" aria-label="Undo"></button>
+          <button id="btn-clear" class="key-btn danger-btn" type="button" data-tip="tip_clear" aria-label="Clear"></button>
         </div>
 
-        <div class="icon-cluster">
-          <button id="btn-dioramas" class="icon-btn wide-btn" type="button" data-tip="tip_dioramas">
+        <div class="ctrl-group">
+          <button id="btn-dioramas" class="key-btn label-btn" type="button" data-tip="tip_dioramas">
             <span class="btn-ico" id="ico-dioramas"></span>
             <span class="btn-txt" id="txt-dioramas">Mundos</span>
           </button>
-          <button id="btn-view" class="icon-btn" type="button" data-tip="tip_view" aria-label="View Mode"></button>
-          <button id="btn-gravity" class="icon-btn" type="button" data-tip="tip_gravity" aria-label="Zero Gravity"></button>
+          <button id="btn-almanac" class="key-btn label-btn almanac-btn" type="button" data-tip="tip_almanac">
+            <span class="btn-ico" id="ico-almanac"></span>
+            <span class="btn-txt mono-txt" id="txt-almanac">0/45</span>
+          </button>
+          <button id="btn-view" class="key-btn" type="button" data-tip="tip_view" aria-label="View Mode"></button>
+          <button id="btn-gravity" class="key-btn" type="button" data-tip="tip_gravity" aria-label="Zero Gravity"></button>
         </div>
 
-        <div class="icon-cluster">
-          <button id="btn-saves" class="icon-btn" type="button" data-tip="tip_saves" aria-label="Save / Load"></button>
-          <button id="btn-photo" class="icon-btn" type="button" data-tip="tip_photo" aria-label="Screenshot"></button>
-          <button id="btn-sound" class="icon-btn" type="button" data-tip="tip_sound" aria-label="Sound"></button>
-          <button id="btn-lang" class="icon-btn lang-btn" type="button" data-tip="tip_lang">PT</button>
-          <button id="btn-hide-hud" class="icon-btn" type="button" data-tip="tip_hide" aria-label="Hide HUD"></button>
+        <div class="ctrl-group">
+          <button id="btn-bloom" class="key-btn" type="button" data-tip="tip_bloom" aria-label="Toggle Glow"></button>
+          <button id="btn-saves" class="key-btn" type="button" data-tip="tip_saves" aria-label="Save / Load"></button>
+          <button id="btn-photo" class="key-btn" type="button" data-tip="tip_photo" aria-label="Screenshot"></button>
+          <button id="btn-sound" class="key-btn" type="button" data-tip="tip_sound" aria-label="Sound"></button>
+          <button id="btn-lang" class="key-btn mono-btn" type="button" data-tip="tip_lang">PT</button>
+          <button id="btn-hide-hud" class="key-btn" type="button" data-tip="tip_hide" aria-label="Hide HUD"></button>
         </div>
       </div>
 
-      <!-- Restore HUD floating pill when HUD is hidden -->
+      <!-- Restore HUD floating button -->
       <button id="btn-show-hud" class="show-hud-btn hidden" type="button" aria-label="Show UI"></button>
 
-      <!-- Popover: Dioramas -->
-      <div id="popover-dioramas" class="popover popover-worlds hidden" role="dialog">
-        <div class="popover-head">
+      <!-- Popover: Playable Worlds -->
+      <div id="popover-dioramas" class="panel-pop panel-worlds hidden" role="dialog">
+        <div class="panel-head">
           <span id="diorama-title">Mundos</span>
         </div>
         <div id="diorama-list" class="diorama-grid"></div>
       </div>
 
+      <!-- Popover: Reaction Almanac -->
+      <div id="popover-almanac" class="panel-pop panel-almanac hidden" role="dialog">
+        <div class="panel-head panel-head-row">
+          <div>
+            <span id="almanac-title">Almanaque</span>
+            <span id="almanac-count" class="almanac-count">0/45</span>
+          </div>
+          <button id="btn-almanac-reset" class="mini-text-btn" type="button">Zerar</button>
+        </div>
+        <div id="almanac-sub" class="panel-sub"></div>
+        <div id="almanac-list" class="almanac-list"></div>
+      </div>
+
       <!-- Popover: Save / Load -->
-      <div id="popover-saves" class="popover hidden" role="dialog">
-        <div class="popover-head">
-          <span id="saves-title">Salvar &amp; Carregar</span>
+      <div id="popover-saves" class="panel-pop hidden" role="dialog">
+        <div class="panel-head">
+          <span id="saves-title">Salvar / Abrir</span>
         </div>
         <div id="saves-list" class="saves-list"></div>
       </div>
 
-      <!-- Subtle Toast -->
+      <!-- Compact Toast -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
     </main>
 
-    <!-- Tactile Bottom Workbench Tray -->
+    <!-- Crisp Tactile Indie Sandbox Deck -->
     <footer id="workbench" class="workbench">
-      <!-- Row 1: All 10 Categories + Live Search -->
-      <div class="workbench-row workbench-cats">
+      <!-- Row 1: 11 Categories + Search -->
+      <div class="deck-row deck-top">
         <nav id="category-tabs" class="category-tabs" aria-label="Categories"></nav>
         <div class="search-box">
           <span class="search-ico" id="ico-search"></span>
@@ -99,67 +121,31 @@
         </div>
       </div>
 
-      <!-- Row 2: Tools (including Grab/Agarrar!) + Brush Controls + Selected Readout -->
-      <div class="workbench-row workbench-tools">
+      <!-- Row 2: Tools + Brush + Replace/Mirror + Active Element & Hint + Recents -->
+      <div class="deck-row deck-mid">
         <div id="tool-strip" class="tool-strip" role="group"></div>
 
         <div class="brush-control" id="brush-control">
-          <button id="btn-brush-shape" class="mini-btn" type="button" data-tip="tip_shape"></button>
-          <button id="btn-mirror" class="mini-btn" type="button" data-tip="tip_mirror"></button>
+          <button id="btn-brush-shape" class="mini-key" type="button" data-tip="tip_shape"></button>
+          <button id="btn-replace" class="mini-key" type="button" data-tip="tip_replace"></button>
+          <button id="btn-mirror" class="mini-key" type="button" data-tip="tip_mirror"></button>
           <input id="brush-slider" class="brush-slider" type="range" min="1" max="24" value="5">
           <span id="brush-value" class="brush-value">5</span>
         </div>
+
+        <div id="recent-strip" class="recent-strip" aria-label="Recent elements"></div>
 
         <div id="active-badge" class="active-badge">
           <span id="active-swatch" class="active-swatch"></span>
           <span id="active-name" class="active-name"></span>
           <span id="active-state" class="active-state"></span>
+          <span id="active-hint" class="active-hint hidden"></span>
         </div>
       </div>
 
-      <!-- Row 3: Element Chips Palette -->
+      <!-- Row 3: Sandboxels-style Dense Color-Coded Element Tiles -->
       <div id="element-palette" class="element-palette" role="listbox"></div>
     </footer>
-  </div>
-
-  <!-- Language Selection Welcome Overlay -->
-  <div id="lang-overlay" class="lang-overlay hidden" role="dialog" aria-modal="true">
-    <div class="lang-card">
-      <div class="lang-emblem" aria-hidden="true">
-        <svg viewBox="0 0 64 64" width="62" height="62">
-          <defs>
-            <linearGradient id="emBg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#222836"/>
-              <stop offset="100%" stop-color="#181c26"/>
-            </linearGradient>
-          </defs>
-          <rect x="5" y="5" width="54" height="54" rx="15" fill="url(#emBg)" stroke="#6d5d48" stroke-width="2.5"/>
-          <rect x="8.5" y="8.5" width="47" height="47" rx="11.5" fill="none" stroke="rgba(255,244,218,0.14)" stroke-width="1"/>
-          <path d="M14 45 Q23 30 33 37 T50 45 L50 51 L14 51 Z" fill="#D9B26F"/>
-          <path d="M14 45 Q25 41 34 46 T50 45 L50 51 L14 51 Z" fill="#C0924E" opacity="0.78"/>
-          <circle cx="23" cy="24" r="6.5" fill="#E87D44" opacity="0.32"/>
-          <circle cx="23" cy="24" r="4.2" fill="#E87D44"/>
-          <circle cx="23" cy="24" r="2.1" fill="#FFE09C"/>
-          <path d="M36 22 C36 18 40 15.5 43.5 18.5 C46.8 15.5 50 18.5 48 23 C45 26 39.5 26 36 22 Z" fill="#5cc2b8"/>
-          <rect x="29" y="29" width="3.5" height="3.5" rx="0.8" fill="#E6C27C"/>
-          <rect x="35" y="25" width="3" height="3" rx="0.7" fill="#D9B26F"/>
-          <rect x="26" y="34" width="3" height="3" rx="0.7" fill="#E5C07B"/>
-          <circle cx="43" cy="31" r="1.6" fill="#F8E29B"/>
-        </svg>
-      </div>
-      <h1 class="lang-title">Dorvim Sandbox</h1>
-      <div class="lang-divider" aria-hidden="true"></div>
-      <div class="lang-actions">
-        <button id="pick-pt" class="keycap-btn" type="button">
-          <span class="keycap-main">Português</span>
-          <span class="keycap-sub">Brasil</span>
-        </button>
-        <button id="pick-en" class="keycap-btn" type="button">
-          <span class="keycap-main">English</span>
-          <span class="keycap-sub">Global</span>
-        </button>
-      </div>
-    </div>
   </div>
 
   <!-- Scripts (file:// compatible, strict dependency order) -->

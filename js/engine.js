@@ -1,12 +1,14 @@
 /* ==========================================================================
-   Dorvim Sandbox — High-Performance Physics, Nuclear, Shockwave & Grab Engine
-   - Monotonic-stamp chunked sleeping & sparse weathering pass (60fps smooth)
-   - Realistic copper patina oxidation, iron rusting & concrete curing
-   - Full nuclear fission cycle (Fuel Rod, Moderator, Control Rod, Turbine, Condenser)
-   - Physical wind-powder/liquid waves, saltation & spray
-   - True propagating occluded explosion shockwaves + ballistic flying cells
-   - Tactile Agarrar / Grab tool for pulling, carrying & flinging solids & liquids
-   - Atmospheric depth shading, skylight highlights, Cherenkov glow & mipmap bloom
+   Dorvim Sandbox — High-Performance Hydrodynamic & Sandboxels Physics Engine
+   - Realistic liquid hydrodynamics: momentum (Vx/Vy), gravity acceleration,
+     kinetic splashes, aeration foam, hydrostatic pressure, U-tube equalizing,
+     pressurized dam jets, temperature-dependent viscosity, surface tension,
+     buoyancy, thermal convection & hydraulic erosion
+   - Ultra-light architecture: O(1) special dispatch table, flat reaction LUT,
+     sparse sleeping ecology/weathering chunks, adaptive cell cap (60fps!)
+   - Full nuclear fission, pH/alchemy chemistry, cooking, logic gates, smart
+     ecosystems, occluded shockwaves, Grab/Fling & 4 View Modes (Normal/
+     Thermal/Night/Flow & Pressure)
    ========================================================================== */
 
 window.DorvimEngine = (function () {
@@ -17,7 +19,8 @@ window.DorvimEngine = (function () {
   const LIST = E.list;
   const Audio = window.DorvimAudio;
 
-  const CELL_SIZE = 4;
+  const BASE_CELL_SIZE = 4;
+  const MAX_SIM_CELLS = 74000; // Caps grid size for silky 60fps even on 4K displays
   const CHUNK_SIZE = 16;
   const WIND_STEP = 8;
   const AMBIENT_TEMP = 22;
@@ -25,14 +28,19 @@ window.DorvimEngine = (function () {
   const VIEW_NORMAL = 0;
   const VIEW_THERMAL = 1;
   const VIEW_NIGHT = 2;
+  const VIEW_FLOW = 3;
 
   // =========================================================================
-  // Precomputed Flat Typed Lookup Tables (Zero object lookups in hot loops)
+  // Precomputed Flat Typed Lookup Tables (Zero object lookups in hot loops!)
   // =========================================================================
   const N_ELEMS = LIST.length;
   const elState = new Uint8Array(N_ELEMS);
   const elDensity = new Float32Array(N_ELEMS);
   const elDisp = new Uint8Array(N_ELEMS);
+  const elVisc = new Float32Array(N_ELEMS);
+  const elSurfTen = new Float32Array(N_ELEMS);
+  const elTempVisc = new Uint8Array(N_ELEMS);
+  const elBuoyant = new Uint8Array(N_ELEMS);
   const elConduct = new Float32Array(N_ELEMS);
   const elHeatCond = new Float32Array(N_ELEMS);
   const elWind = new Float32Array(N_ELEMS);
@@ -44,6 +52,10 @@ window.DorvimEngine = (function () {
   const elOrganic = new Uint8Array(N_ELEMS);
   const elEdible = new Uint8Array(N_ELEMS);
   const elAlwaysWake = new Uint8Array(N_ELEMS);
+  const elSlowEco = new Uint8Array(N_ELEMS);
+  const elWeatherable = new Uint8Array(N_ELEMS);
+  const elHasReact = new Uint8Array(N_ELEMS);
+  const elReactTable = new Array(N_ELEMS);
   const elHasTempHigh = new Uint8Array(N_ELEMS);
   const elHasTempLow = new Uint8Array(N_ELEMS);
   const elTempHigh = new Float32Array(N_ELEMS);
@@ -63,58 +75,56 @@ window.DorvimEngine = (function () {
   const elGlowB = new Uint8Array(N_ELEMS);
   const elGlowStr = new Float32Array(N_ELEMS);
   const elHasPal = new Uint8Array(N_ELEMS);
-  const elWeatherable = new Uint8Array(N_ELEMS);
-  const elHasSpecial = new Uint8Array(N_ELEMS);
+  const elPalettes = new Array(N_ELEMS);
+  const elPalLens = new Uint8Array(N_ELEMS);
+  const elIsWaterLike = new Uint8Array(N_ELEMS);
 
-  const SPECIAL_KEYS = new Set([
-    'fire', 'blue_fire', 'cold_fire', 'torch', 'ember', 'thermite', 'sodium', 'phosphorus',
-    'dry_ice', 'quicksand', 'gasoline', 'soda', 'yeast', 'honeycomb',
-    'smoke', 'mist', 'poison_gas', 'chlorine', 'co2', 'hydrogen', 'helium', 'rainbow',
-    'aurora', 'spore', 'star_dust', 'tornado', 'bubble', 'balloon',
+  // Elements that genuinely need 60Hz ticks when present
+  const ALWAYS_WAKE_KEYS = new Set([
+    'fire', 'blue_fire', 'purple_fire', 'cold_fire', 'ember', 'sparkler',
+    'smoke', 'steam', 'mist', 'fog', 'bubble', 'balloon', 'oxygen', 'propane',
+    'poison_gas', 'chlorine', 'co2', 'hydrogen', 'helium', 'neon_gas',
+    'rainbow', 'aurora', 'tornado', 'spore', 'star_dust',
     'cloud', 'rain_cloud', 'storm_cloud', 'snow_cloud', 'acid_cloud', 'ash_cloud', 'hail_cloud',
-    'steam', 'sunlight', 'spark', 'plasma', 'fireball', 'tesla', 'solar_panel', 'microwave',
-    'acid', 'soap', 'liquid_nitrogen', 'liquid_oxygen', 'popcorn_kernel',
-    'seed', 'pollen', 'life_seed', 'sapling', 'bamboo', 'kelp', 'coral', 'mold', 'cactus',
-    'grass', 'flower', 'leaf', 'moss', 'vine', 'mushroom', 'algae',
-    'human', 'human_head', 'bird', 'butterfly', 'duck', 'frog', 'turtle', 'crab', 'fish',
-    'bee', 'firefly', 'spider', 'snail', 'ant', 'worm', 'virus',
-    'firework', 'firework_spark', 'meteor', 'bomb', 'cluster_bomb', 'cluster_sub',
-    'tnt', 'c4', 'nitro', 'landmine', 'thermobaric', 'nuke',
-    'fuel_rod', 'uranium', 'plutonium', 'corium', 'neutron', 'radiation',
-    'control_rod', 'steam_turbine', 'condenser', 'pump', 'drain', 'sensor',
-    'conveyor_r', 'conveyor_l', 'launcher', 'battery', 'lamp', 'led', 'heater', 'cooler',
-    'fan', 'spout', 'magnet', 'laser', 'laser_beam', 'cloner', 'pipe', 'spring',
-    'portal_blue', 'portal_orange', 'void', 'black_hole', 'white_hole', 'antimatter',
-    'strange_matter', 'stasis', 'superconductor', 'midas', 'crystal', 'gray_goo', 'fairy_dust'
+    'sunlight', 'spark', 'plasma', 'laser', 'laser_beam', 'neutron', 'radiation',
+    'tesla', 'solar_panel', 'microwave', 'fireball', 'shock_pulse',
+    'firework', 'firework_spark', 'meteor', 'uranium', 'fuel_rod', 'plutonium', 'corium',
+    'cluster_sub', 'phosphorus', 'sodium', 'potassium', 'magnesium', 'landmine',
+    'sapling', 'human', 'human_head', 'cat', 'mouse', 'chicken', 'bird', 'butterfly',
+    'duck', 'frog', 'turtle', 'crab', 'fish', 'shark', 'jellyfish', 'bee', 'ant',
+    'termite', 'spider', 'snail', 'slug', 'firefly', 'worm', 'virus', 'bacteria', 'nanobots',
+    'battery', 'lamp', 'led', 'diode', 'inverter', 'pressure_plate', 'e_wall', 'wifi',
+    'water_wheel', 'wind_turbine', 'sprinkler', 'crusher', 'control_rod', 'steam_turbine',
+    'condenser', 'pump', 'heater', 'cooler', 'fan', 'spout', 'drain', 'sensor',
+    'conveyor_r', 'conveyor_l', 'magnet', 'cloner', 'pipe', 'spring', 'launcher',
+    'portal_blue', 'portal_orange',
+    'void', 'black_hole', 'white_hole', 'repulsor', 'bouncy_ball', 'ice_nine',
+    'antimatter', 'strange_matter', 'stasis', 'superconductor', 'midas', 'life_seed',
+    'gray_goo', 'fairy_dust', 'torch', 'dry_ice', 'liquid_nitrogen', 'liquid_oxygen',
+    'liquid_helium', 'mentos', 'quicklime', 'cooking_oil', 'primordial_soup', 'tungsten',
+    'carnivorous_plant'
   ]);
 
-  const ALWAYS_WAKE_KEYS = new Set([
-    'fire', 'blue_fire', 'cold_fire', 'ember', 'smoke', 'steam', 'mist', 'bubble', 'balloon',
-    'poison_gas', 'chlorine', 'co2', 'hydrogen', 'helium', 'rainbow', 'aurora', 'tornado', 'spore',
-    'cloud', 'rain_cloud', 'storm_cloud', 'snow_cloud', 'acid_cloud', 'ash_cloud', 'hail_cloud',
-    'sunlight', 'spark', 'plasma', 'laser', 'laser_beam', 'neutron', 'radiation', 'tesla',
-    'solar_panel', 'microwave', 'fireball', 'shock_pulse',
-    'firework', 'firework_spark', 'meteor', 'uranium', 'fuel_rod', 'plutonium', 'corium',
-    'cluster_sub', 'phosphorus', 'sodium', 'landmine',
-    'sapling', 'seed', 'grass', 'flower', 'moss', 'vine', 'bamboo', 'cactus', 'mushroom',
-    'mold', 'algae', 'kelp', 'coral', 'human', 'human_head', 'bird', 'butterfly', 'duck',
-    'frog', 'turtle', 'crab', 'fish', 'bee', 'ant', 'spider', 'snail', 'firefly', 'worm', 'virus',
-    'battery', 'lamp', 'led', 'control_rod', 'steam_turbine', 'condenser', 'pump', 'heater',
-    'cooler', 'fan', 'spout', 'drain', 'sensor', 'conveyor_r', 'conveyor_l', 'magnet', 'cloner',
-    'pipe', 'spring', 'launcher', 'portal_blue', 'portal_orange',
-    'void', 'black_hole', 'white_hole', 'antimatter', 'strange_matter', 'stasis',
-    'superconductor', 'midas', 'life_seed', 'crystal', 'gray_goo', 'star_dust',
-    'torch', 'dry_ice', 'liquid_nitrogen', 'liquid_oxygen', 'gasoline', 'soda', 'yeast',
-    'honeycomb', 'quicksand', 'glitter', 'soap'
+  // Peaceful living/slow elements ticked sparsely (8x lighter CPU on big worlds!)
+  const SLOW_ECO_KEYS = new Set([
+    'grass', 'flower', 'sunflower', 'wheat', 'leaf', 'moss', 'vine', 'bamboo',
+    'cactus', 'mushroom', 'mold', 'algae', 'kelp', 'coral', 'crystal',
+    'honeycomb', 'gasoline', 'soda', 'yeast', 'quicksand', 'soap', 'foam', 'wine'
   ]);
 
   const WEATHERABLE_KEYS = new Set(['copper', 'iron', 'wet_concrete', 'glue', 'wood']);
+
+  const WATER_LIKE_KEYS = new Set(['water', 'salt_water', 'heavy_water', 'coolant', 'primordial_soup']);
 
   for (let i = 0; i < N_ELEMS; i++) {
     const el = LIST[i];
     elState[i] = el.state;
     elDensity[i] = el.density;
     elDisp[i] = el.dispersion || 0;
+    elVisc[i] = el.viscosity || 0;
+    elSurfTen[i] = el.surfaceTension || 0;
+    elTempVisc[i] = el.tempVisc ? 1 : 0;
+    elBuoyant[i] = el.buoyant ? 1 : 0;
     elConduct[i] = el.conduct || 0;
     elHeatCond[i] = el.heatConduct || 0.1;
     elWind[i] = el.windFactor || 0;
@@ -126,8 +136,15 @@ window.DorvimEngine = (function () {
     elOrganic[i] = el.organic ? 1 : 0;
     elEdible[i] = el.edible ? 1 : 0;
     elAlwaysWake[i] = ALWAYS_WAKE_KEYS.has(el.key) ? 1 : 0;
+    elSlowEco[i] = SLOW_ECO_KEYS.has(el.key) ? 1 : 0;
     elWeatherable[i] = WEATHERABLE_KEYS.has(el.key) ? 1 : 0;
-    elHasSpecial[i] = SPECIAL_KEYS.has(el.key) ? 1 : 0;
+    elIsWaterLike[i] = WATER_LIKE_KEYS.has(el.key) ? 1 : 0;
+    if (el.compiledReactions) {
+      elHasReact[i] = 1;
+      elReactTable[i] = el.compiledReactions;
+    } else {
+      elReactTable[i] = null;
+    }
     if (el.tempHigh != null) { elHasTempHigh[i] = 1; elTempHigh[i] = el.tempHigh; }
     if (el.tempLow != null) { elHasTempLow[i] = 1; elTempLow[i] = el.tempLow; }
     elStateHighId[i] = el.stateHighId || 0;
@@ -141,6 +158,8 @@ window.DorvimEngine = (function () {
     elB[i] = baseC[2];
     elAlpha[i] = el.alpha != null ? el.alpha : 1;
     elHasPal[i] = el.palette ? 1 : 0;
+    elPalettes[i] = el.palette || null;
+    elPalLens[i] = el.palette ? el.palette.length : 0;
     if (el.glow) {
       elHasGlow[i] = 1;
       elGlowR[i] = el.glow.r;
@@ -178,9 +197,9 @@ window.DorvimEngine = (function () {
       : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
   }
 
-  // Precomputed 512-entry Thermal View LUT (-210°C to +1600°C)
-  const THERMAL_MIN = -210;
-  const THERMAL_MAX = 1600;
+  // Precomputed 512-entry Thermal View LUT (-270°C to +1800°C)
+  const THERMAL_MIN = -270;
+  const THERMAL_MAX = 1800;
   const THERMAL_LUT_LEN = 512;
   const thermalLUT = new Uint32Array(THERMAL_LUT_LEN);
   const thermalBgLUT = new Uint32Array(THERMAL_LUT_LEN);
@@ -189,58 +208,91 @@ window.DorvimEngine = (function () {
       const t = THERMAL_MIN + (i / (THERMAL_LUT_LEN - 1)) * (THERMAL_MAX - THERMAL_MIN);
       let r, g, b;
       if (t < -40) {
-        const u = Math.max(0, Math.min(1, (t + 200) / 160));
-        r = 24 + u * 26; g = 42 + u * 92; b = 136 + u * 92;
+        const u = Math.max(0, Math.min(1, (t + 260) / 220));
+        r = 18 + u * 32; g = 38 + u * 102; b = 148 + u * 90;
       } else if (t < 22) {
         const u = (t + 40) / 62;
-        r = 50 - u * 16; g = 134 - u * 86; b = 228 - u * 146;
+        r = 50 - u * 18; g = 140 - u * 92; b = 238 - u * 158;
       } else if (t < 120) {
         const u = (t - 22) / 98;
-        r = 34 + u * 150; g = 48 + u * 44; b = 82 - u * 40;
+        r = 32 + u * 158; g = 48 + u * 44; b = 80 - u * 42;
       } else if (t < 480) {
         const u = (t - 120) / 360;
-        r = 184 + u * 64; g = 92 + u * 78; b = 42 - u * 12;
+        r = 190 + u * 60; g = 92 + u * 82; b = 38 - u * 12;
       } else {
-        const u = Math.min(1, (t - 480) / 800);
-        r = 248 + u * 7; g = 170 + u * 82; b = 30 + u * 210;
+        const u = Math.min(1, (t - 480) / 900);
+        r = 250 + u * 5; g = 174 + u * 81; b = 26 + u * 224;
       }
       thermalLUT[i] = packRGBA(r, g, b, 255);
-      thermalBgLUT[i] = packRGBA(r * 0.52, g * 0.52, b * 0.52, 255);
+      thermalBgLUT[i] = packRGBA(r * 0.44, g * 0.44, b * 0.44, 255);
     }
   })();
 
-  const CARD4 = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-  const CARD4_DOWN = [[0, 1], [0, -1], [-1, 0], [1, 0]];
-  const PUSH_PIPE = [[0, 1], [1, 0], [-1, 0], [0, -1]];
-  const CRYSTAL_DIRS = [[0, -1], [-1, -1], [1, -1], [-1, 0], [1, 0]];
-  const DIRS8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+  // Precomputed 256-entry Pressure/Flow View LUT (deep indigo -> teal -> emerald -> gold -> coral)
+  const flowPressLUT = new Uint32Array(256);
+  (function buildFlowLUT() {
+    for (let i = 0; i < 256; i++) {
+      const u = Math.min(1, i / 90);
+      let r, g, b;
+      if (u < 0.35) {
+        const k = u / 0.35;
+        r = 28 + k * 14; g = 104 + k * 96; b = 198 + k * 42;
+      } else if (u < 0.7) {
+        const k = (u - 0.35) / 0.35;
+        r = 42 + k * 146; g = 200 + k * 34; b = 240 - k * 140;
+      } else {
+        const k = (u - 0.7) / 0.3;
+        r = 188 + k * 67; g = 234 - k * 108; b = 100 - k * 42;
+      }
+      flowPressLUT[i] = packRGBA(r, g, b, 255);
+    }
+  })();
+
+  // Flat direction tables (faster than array-of-arrays)
+  const DX4 = new Int8Array([-1, 1, 0, 0]);
+  const DY4 = new Int8Array([0, 0, -1, 1]);
+  const DX4_D = new Int8Array([0, 0, -1, 1]);
+  const DY4_D = new Int8Array([1, -1, 0, 0]);
+  const DX_PIPE = new Int8Array([0, 1, -1, 0]);
+  const DY_PIPE = new Int8Array([1, 0, 0, -1]);
+  const DX_CRYS = new Int8Array([0, -1, 1, -1, 1]);
+  const DY_CRYS = new Int8Array([-1, -1, -1, 0, 0]);
+  const DX8 = new Int8Array([1, 1, 0, -1, -1, -1, 0, 1]);
+  const DY8 = new Int8Array([0, 1, 1, 1, 0, -1, -1, -1]);
   const SHOCK_SECTORS = 48;
 
   function createEngine(simCanvas, fxCanvas) {
     const simCtx = simCanvas.getContext('2d', { alpha: false, desynchronized: true });
     const fxCtx = fxCanvas.getContext('2d');
 
-    // Two tiny mipmap canvases for zero-filter, 60fps velvety warm bloom
-    const glowTiny = document.createElement('canvas');
-    const glowTinyCtx = glowTiny.getContext('2d');
-    const glowMid = document.createElement('canvas');
-    const glowMidCtx = glowMid.getContext('2d');
+    // Tiny mipmap canvases for lightweight bloom (toggleable!)
+    const glowTiny = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    const glowTinyCtx = glowTiny ? glowTiny.getContext('2d') : null;
+    const glowMid = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    const glowMidCtx = glowMid ? glowMid.getContext('2d') : null;
     let glowImg = null;
     let glow32 = null;
 
+    let cellSize = BASE_CELL_SIZE;
     let w = 160;
     let h = 100;
     let size = w * h;
 
-    // Active chunks (16x16 tiles) + sparse weathering chunk mask
+    // Active chunks (16x16 tiles) + sparse weathering & slow-ecology masks
     let cw = 10;
     let ch = 7;
     let cTotal = 70;
     let chunkNow = new Uint8Array(cTotal);
     let chunkNext = new Uint8Array(cTotal);
     let chunkWeather = new Uint8Array(cTotal);
+    let chunkEco = new Uint8Array(cTotal);
+    let chunkVisDirty = new Uint8Array(cTotal);
+    let chunkAnim = new Uint8Array(cTotal); // Chunks containing animated visuals (water shimmer, fire, glow, turbines)
+    let fullRenderDirty = true;
+    let lastAwakeChunks = 0;
+    let siphonBudget = 16;
 
-    // Typed cell arrays
+    // Typed cell arrays (compact & L2-cache friendly)
     let gridId = new Uint16Array(size);
     let gridTemp = new Float32Array(size);
     let gridVar = new Int8Array(size);
@@ -248,8 +300,17 @@ window.DorvimEngine = (function () {
     let gridLife = new Uint16Array(size);
     let gridCharge = new Uint8Array(size);
     let gridMeta = new Uint16Array(size);
+    let gridVx = new Int8Array(size);     // Hydrodynamic horizontal momentum (-8..+8)
+    let gridVy = new Int8Array(size);     // Hydrodynamic vertical velocity (-6..+8)
+    let gridPress = new Uint16Array(size);// Piezometric hydraulic head (4*(512 - y_surface))
     let gridUpdated = new Uint8Array(size);
     let stepStamp = 1;
+    // Preallocated zero-GC BFS buffers for exact communicating-vessel U-tube / siphon physics
+    const SIPHON_MAX = 960;
+    const siphonQx = new Int16Array(SIPHON_MAX);
+    const siphonQy = new Int16Array(SIPHON_MAX);
+    let siphonVis = new Uint16Array(size);
+    let siphonStamp = 1;
 
     // Coarse wind field + double-buffer for realistic wind advection
     let windW = 20;
@@ -260,9 +321,10 @@ window.DorvimEngine = (function () {
     let windVyTmp = new Float32Array(windW * windH);
     let hasWind = false;
 
-    // Precomputed atmospheric gradient sky rows
+    // Precomputed atmospheric background rows
     let bgPackedNormal = new Uint32Array(h);
     let bgPackedNight = new Uint32Array(h);
+    let bgPackedFlow = new Uint32Array(h);
     let bgNormR = new Uint8Array(h);
     let bgNormG = new Uint8Array(h);
     let bgNormB = new Uint8Array(h);
@@ -280,23 +342,27 @@ window.DorvimEngine = (function () {
     let viewMode = VIEW_NORMAL;
     let zeroG = false;
     let mirrorGuide = false;
-    let welcomeFireflies = false;
+    let bloomEnabled = true;
     let linePreview = null;
+    let rainbowHueTick = 0;
+
+    // Discovery callback & fast dedupe array
+    let onDiscoverCallback = null;
+    const discoveredSeen = new Uint8Array(N_ELEMS);
+
+    function notifyDiscover(elemId) {
+      if (!onDiscoverCallback || elemId <= 0 || elemId >= N_ELEMS) return;
+      if (discoveredSeen[elemId]) return;
+      discoveredSeen[elemId] = 1;
+      const el = LIST[elemId];
+      if (el && E.RECIPE_BY_RESULT[el.key]) {
+        onDiscoverCallback(el.key);
+      }
+    }
 
     // Starry Night stars & shooting star
     let stars = [];
     let shootingStar = null;
-    const welcomeMotes = [];
-    for (let k = 0; k < 22; k++) {
-      welcomeMotes.push({
-        x: Math.random(),
-        y: Math.random(),
-        vx: (Math.random() - 0.5) * 0.00045,
-        vy: -0.00012 - Math.random() * 0.00025,
-        phase: Math.random() * Math.PI * 2,
-        r: 1.5 + Math.random() * 2.2
-      });
-    }
 
     // Juice FX, Propagating Shockwaves, Ballistic Flying Cells
     let shakeMag = 0;
@@ -307,7 +373,7 @@ window.DorvimEngine = (function () {
     const fxWindLines = [];
     const shockwaves = [];
     const flyingCells = [];
-    const pendingBlasts = []; // delayed secondary shockwaves (thermobaric / chain)
+    const pendingBlasts = [];
 
     // Grab ("Agarrar") tool live state
     let grabActive = false;
@@ -319,13 +385,15 @@ window.DorvimEngine = (function () {
     let grabPulse = 0;
     let grabLastMoveMs = 0;
     const grabHeld = [];
-    const MAX_GRAB_CELLS = 520;
+    const MAX_GRAB_CELLS = 540;
 
-    // Portal registry (dirty-tracked!)
+    // Portal & Wireless Radio (Wi-Fi) registries (dirty-tracked!)
     let bluePortals = [];
     let orangePortals = [];
-    let hasPortals = false;
+    let wifiNodes = [];
     let portalsDirty = false;
+    let wifiDirty = false;
+    let wifiPulseChannel = -1; // Temperature channel (bucketed by 25°C) pulsed this tick
 
     // -----------------------------------------------------------------------
     // Chunk Waking Helpers
@@ -335,22 +403,26 @@ window.DorvimEngine = (function () {
       const cy = y >> 4;
       const ci = cy * cw + cx;
       chunkNext[ci] = 1;
+      chunkVisDirty[ci] = 1;
       const lx = x & 15;
       const ly = y & 15;
-      if (lx === 0 && cx > 0) chunkNext[ci - 1] = 1;
-      else if (lx === 15 && cx < cw - 1) chunkNext[ci + 1] = 1;
-      if (ly === 0 && cy > 0) chunkNext[ci - cw] = 1;
-      else if (ly === 15 && cy < ch - 1) chunkNext[ci + cw] = 1;
+      if (lx === 0 && cx > 0) { chunkNext[ci - 1] = 1; chunkVisDirty[ci - 1] = 1; }
+      else if (lx === 15 && cx < cw - 1) { chunkNext[ci + 1] = 1; chunkVisDirty[ci + 1] = 1; }
+      if (ly === 0 && cy > 0) { chunkNext[ci - cw] = 1; chunkVisDirty[ci - cw] = 1; }
+      else if (ly === 15 && cy < ch - 1) { chunkNext[ci + cw] = 1; chunkVisDirty[ci + cw] = 1; }
     }
 
     function wakeAll() {
       chunkNow.fill(1);
       chunkNext.fill(1);
+      chunkVisDirty.fill(1);
+      fullRenderDirty = true;
     }
 
     function buildSkyGradients() {
       bgPackedNormal = new Uint32Array(h);
       bgPackedNight = new Uint32Array(h);
+      bgPackedFlow = new Uint32Array(h);
       bgNormR = new Uint8Array(h);
       bgNormG = new Uint8Array(h);
       bgNormB = new Uint8Array(h);
@@ -360,33 +432,38 @@ window.DorvimEngine = (function () {
 
       for (let y = 0; y < h; y++) {
         const u = y / Math.max(1, h - 1);
-        const u2 = u * u;
-        // Studio twilight slate -> subtle warm dusk horizon
-        const nr = (20 + u * 11 + u2 * 7) | 0;
-        const ng = (24 + u * 10 + u2 * 5) | 0;
-        const nb = (34 + u * 9 - u2 * 2) | 0;
+        // Clean honest warm obsidian studio canvas (matches handcrafted indie look!)
+        const nr = (16 + u * 7) | 0;
+        const ng = (15 + u * 7) | 0;
+        const nb = (19 + u * 8) | 0;
         bgNormR[y] = nr; bgNormG[y] = ng; bgNormB[y] = nb;
         bgPackedNormal[y] = packRGBA(nr, ng, nb, 255);
 
-        // Starry Night deep indigo -> softly luminous horizon
-        const dr = (8 + u * 7 + u2 * 5) | 0;
-        const dg = (11 + u * 9 + u2 * 5) | 0;
-        const db = (22 + u * 14 + u2 * 6) | 0;
+        // Starry Night deep midnight sky
+        const dr = (7 + u * 6) | 0;
+        const dg = (9 + u * 8) | 0;
+        const db = (18 + u * 13) | 0;
         bgNightR[y] = dr; bgNightG[y] = dg; bgNightB[y] = db;
         bgPackedNight[y] = packRGBA(dr, dg, db, 255);
+
+        // Flow & Pressure technical dark blueprint background
+        bgPackedFlow[y] = packRGBA(11, 14, 20, 255);
       }
     }
 
     // -----------------------------------------------------------------------
-    // Sizing & Initialization
+    // Sizing & Initialization (Adaptive cellSize caps load for 60fps!)
     // -----------------------------------------------------------------------
     function resize(stageW, stageH, preserve) {
-      const newW = Math.max(80, Math.floor(stageW / CELL_SIZE));
-      const newH = Math.max(60, Math.floor(stageH / CELL_SIZE));
+      const sw = Math.max(320, stageW || 800);
+      const sh = Math.max(240, stageH || 500);
+      cellSize = Math.max(BASE_CELL_SIZE, Math.ceil(Math.sqrt((sw * sh) / MAX_SIM_CELLS)));
+      const newW = Math.max(80, Math.floor(sw / cellSize));
+      const newH = Math.max(60, Math.floor(sh / cellSize));
 
       if (newW === w && newH === h && imgData) {
-        fxCanvas.width = stageW;
-        fxCanvas.height = stageH;
+        fxCanvas.width = sw;
+        fxCanvas.height = sh;
         return;
       }
 
@@ -404,6 +481,10 @@ window.DorvimEngine = (function () {
       chunkNow = new Uint8Array(cTotal);
       chunkNext = new Uint8Array(cTotal);
       chunkWeather = new Uint8Array(cTotal);
+      chunkEco = new Uint8Array(cTotal);
+      chunkVisDirty = new Uint8Array(cTotal);
+      chunkAnim = new Uint8Array(cTotal);
+      fullRenderDirty = true;
 
       gridId = new Uint16Array(size);
       gridTemp = new Float32Array(size);
@@ -412,7 +493,12 @@ window.DorvimEngine = (function () {
       gridLife = new Uint16Array(size);
       gridCharge = new Uint8Array(size);
       gridMeta = new Uint16Array(size);
+      gridVx = new Int8Array(size);
+      gridVy = new Int8Array(size);
+      gridPress = new Uint16Array(size);
       gridUpdated = new Uint8Array(size);
+      siphonVis = new Uint16Array(size);
+      siphonStamp = 1;
       stepStamp = 1;
       gridTemp.fill(AMBIENT_TEMP);
 
@@ -433,10 +519,13 @@ window.DorvimEngine = (function () {
             gridLife[ni] = oldLife[oi];
             gridCharge[ni] = oldCharge[oi];
             gridMeta[ni] = oldMeta[oi];
-            if (elWeatherable[id]) chunkWeather[((y + yOffNew) >> 4) * cw + (x >> 4)] = 1;
+            const ci = ((y + yOffNew) >> 4) * cw + (x >> 4);
+            if (elWeatherable[id]) chunkWeather[ci] = 1;
+            if (elSlowEco[id]) chunkEco[ci] = 1;
           }
         }
         portalsDirty = true;
+        wifiDirty = true;
       }
 
       windW = Math.ceil(w / WIND_STEP) + 1;
@@ -454,29 +543,30 @@ window.DorvimEngine = (function () {
       imgData = simCtx.createImageData(w, h);
       pixels32 = new Uint32Array(imgData.data.buffer);
 
-      fxCanvas.width = stageW;
-      fxCanvas.height = stageH;
+      fxCanvas.width = sw;
+      fxCanvas.height = sh;
 
-      const tw = Math.max(24, Math.ceil(w / 6));
-      const th = Math.max(16, Math.ceil(h / 6));
-      glowTiny.width = tw;
-      glowTiny.height = th;
-      glowMid.width = tw * 2;
-      glowMid.height = th * 2;
-      glowImg = glowTinyCtx.createImageData(tw, th);
-      glow32 = new Uint32Array(glowImg.data.buffer);
+      if (glowTiny && glowMid) {
+        const tw = Math.max(24, Math.ceil(w / 6));
+        const th = Math.max(16, Math.ceil(h / 6));
+        glowTiny.width = tw;
+        glowTiny.height = th;
+        glowMid.width = tw * 2;
+        glowMid.height = th * 2;
+        glowImg = glowTinyCtx.createImageData(tw, th);
+        glow32 = new Uint32Array(glowImg.data.buffer);
+      }
 
-      // Seed delicate twinkling stars for Starry Night
       stars = [];
-      const starCount = Math.min(84, Math.floor((w * h) / 560));
+      const starCount = Math.min(80, Math.floor((w * h) / 600));
       for (let s = 0; s < starCount; s++) {
         stars.push({
           gx: randInt(w),
           gy: randInt(Math.floor(h * 0.68)),
           phase: rand() * Math.PI * 2,
-          speed: 0.025 + rand() * 0.055,
+          speed: 0.025 + rand() * 0.05,
           warm: rand() < 0.38,
-          big: rand() < 0.2
+          big: rand() < 0.18
         });
       }
 
@@ -491,6 +581,9 @@ window.DorvimEngine = (function () {
       gridLife.fill(0);
       gridCharge.fill(0);
       gridMeta.fill(0);
+      gridVx.fill(0);
+      gridVy.fill(0);
+      gridPress.fill(0);
       windVx.fill(0);
       windVy.fill(0);
       hasWind = false;
@@ -504,13 +597,18 @@ window.DorvimEngine = (function () {
       grabActive = false;
       shakeMag = 0;
       flashAlpha = 0;
-      hasPortals = false;
       portalsDirty = false;
+      wifiDirty = false;
       bluePortals.length = 0;
       orangePortals.length = 0;
+      wifiNodes.length = 0;
       chunkNow.fill(0);
       chunkNext.fill(0);
       chunkWeather.fill(0);
+      chunkEco.fill(0);
+      chunkVisDirty.fill(1);
+      chunkAnim.fill(0);
+      fullRenderDirty = true;
     }
 
     // -----------------------------------------------------------------------
@@ -525,21 +623,27 @@ window.DorvimEngine = (function () {
       const i = y * w + x;
       const prevId = gridId[i];
       if (prevId === ID.portal_blue || prevId === ID.portal_orange) portalsDirty = true;
+      else if (prevId === ID.wifi) wifiDirty = true;
 
       const el = LIST[elemId] || LIST[0];
       gridId[i] = elemId;
       gridTemp[i] = el.temp;
       gridVar[i] = el.varAmt ? (((rand() * 2 - 1) * el.varAmt) | 0) : 0;
-      gridPal[i] = el.palette ? randInt(el.palette.length) : 0;
+      gridPal[i] = elemId === ID.rainbow_sand
+        ? (rainbowHueTick % elPalLens[elemId])
+        : (elPalLens[elemId] ? randInt(elPalLens[elemId]) : 0);
       gridCharge[i] = 0;
+      gridVx[i] = 0;
+      gridVy[i] = 0;
+      gridPress[i] = elState[elemId] === STATE.LIQUID ? ((512 - y) << 2) : 0;
       gridUpdated[i] = stepStamp;
       wake(x, y);
 
-      if (elWeatherable[elemId]) {
-        chunkWeather[(y >> 4) * cw + (x >> 4)] = 1;
-      }
+      const ci = (y >> 4) * cw + (x >> 4);
+      if (elWeatherable[elemId]) chunkWeather[ci] = 1;
+      if (elSlowEco[elemId]) chunkEco[ci] = 1;
 
-      if (elemId === ID.fire || elemId === ID.blue_fire || elemId === ID.cold_fire) {
+      if (elemId === ID.fire || elemId === ID.blue_fire || elemId === ID.purple_fire || elemId === ID.cold_fire) {
         gridLife[i] = 16 + randInt(28); gridMeta[i] = 0;
       } else if (elemId === ID.smoke) {
         gridLife[i] = 68 + randInt(86); gridMeta[i] = 0;
@@ -556,11 +660,17 @@ window.DorvimEngine = (function () {
         gridMeta[i] = rand() < 0.5 ? 1 : 2;
       } else if (elemId === ID.bubble) {
         gridLife[i] = 140 + randInt(160); gridMeta[i] = 0;
-      } else if (elemId === ID.balloon) {
-        gridLife[i] = 0; gridMeta[i] = 0;
+      } else if (elemId === ID.foam) {
+        gridLife[i] = 420 + randInt(260); gridMeta[i] = 0;
       } else if (elemId === ID.sapling) {
         gridLife[i] = 15 + randInt(13);
         gridMeta[i] = customMeta != null ? customMeta : 0;
+      } else if (elemId === ID.sunflower) {
+        gridLife[i] = customMeta != null ? customMeta : (7 + randInt(5));
+        gridMeta[i] = 0;
+      } else if (elemId === ID.wheat) {
+        gridLife[i] = customMeta != null ? customMeta : (5 + randInt(4));
+        gridMeta[i] = 0;
       } else if (elemId === ID.bamboo) {
         gridLife[i] = customMeta != null ? customMeta : (14 + randInt(14));
         gridMeta[i] = 0;
@@ -574,17 +684,16 @@ window.DorvimEngine = (function () {
         gridLife[i] = customMeta != null ? customMeta : (7 + randInt(7));
         gridMeta[i] = 0;
       } else if (elemId === ID.portal_blue || elemId === ID.portal_orange) {
-        hasPortals = true; portalsDirty = true; gridLife[i] = 0; gridMeta[i] = 0;
+        portalsDirty = true; gridLife[i] = 0; gridMeta[i] = 0;
+      } else if (elemId === ID.wifi) {
+        wifiDirty = true; gridLife[i] = 0; gridMeta[i] = 0;
       } else if (elemId === ID.firework) {
         gridLife[i] = 28 + randInt(34);
         gridMeta[i] = customMeta != null ? customMeta : 1;
       } else if (elemId === ID.firework_spark) {
         gridLife[i] = 24 + randInt(26); gridMeta[i] = customMeta || 0;
-      } else if (elemId === ID.meteor) {
-        gridLife[i] = 200;
-        gridMeta[i] = customMeta != null ? customMeta : (rand() < 0.5 ? 1 : 2);
-      } else if (elemId === ID.fireball) {
-        gridLife[i] = 120;
+      } else if (elemId === ID.meteor || elemId === ID.fireball) {
+        gridLife[i] = elemId === ID.meteor ? 200 : 120;
         gridMeta[i] = customMeta != null ? customMeta : (rand() < 0.5 ? 1 : 2);
       } else if (elemId === ID.neutron) {
         gridLife[i] = 56 + randInt(44);
@@ -601,38 +710,34 @@ window.DorvimEngine = (function () {
           const hi = (y - 1) * w + x;
           gridId[hi] = ID.human_head;
           gridTemp[hi] = 36;
-          gridPal[hi] = randInt(LIST[ID.human_head].palette.length);
+          gridPal[hi] = randInt(elPalLens[ID.human_head]);
           gridVar[hi] = 0;
           gridLife[hi] = 0;
           gridMeta[hi] = gridMeta[i];
           gridUpdated[hi] = stepStamp;
           wake(x, y - 1);
         }
-      } else if (
-        elemId === ID.fish || elemId === ID.ant || elemId === ID.worm ||
-        elemId === ID.bird || elemId === ID.duck || elemId === ID.frog ||
-        elemId === ID.crab || elemId === ID.turtle || elemId === ID.snail ||
-        elemId === ID.spider || elemId === ID.butterfly
-      ) {
-        gridLife[i] = randInt(30);
+      } else if (elState[elemId] === STATE.CREATURE) {
+        gridLife[i] = randInt(40);
         gridMeta[i] = rand() < 0.5 ? 1 : 2;
-      } else if (elemId === ID.bee || elemId === ID.firefly) {
-        gridLife[i] = randInt(60);
-        gridMeta[i] = randInt(8);
       } else if (elemId === ID.crystal) {
         gridLife[i] = customMeta != null ? customMeta : 10; gridMeta[i] = 0;
-      } else if (elemId === ID.poison_gas || elemId === ID.mist || elemId === ID.chlorine) {
-        gridLife[i] = 180 + randInt(160); gridMeta[i] = 0;
-      } else if (elemId === ID.co2 || elemId === ID.helium || elemId === ID.hydrogen) {
-        gridLife[i] = 280 + randInt(200); gridMeta[i] = 0;
+      } else if (elemId === ID.poison_gas || elemId === ID.mist || elemId === ID.fog || elemId === ID.chlorine) {
+        gridLife[i] = 190 + randInt(170); gridMeta[i] = 0;
+      } else if (elemId === ID.co2 || elemId === ID.helium || elemId === ID.hydrogen || elemId === ID.oxygen || elemId === ID.propane) {
+        gridLife[i] = 300 + randInt(220); gridMeta[i] = 0;
       } else if (elemId === ID.spore) {
         gridLife[i] = 100 + randInt(100); gridMeta[i] = 0;
       } else if (elemId === ID.ember) {
         gridLife[i] = 95 + randInt(115); gridMeta[i] = 0;
       } else if (elemId === ID.star_dust) {
         gridLife[i] = randInt(120); gridMeta[i] = 0;
+      } else if (elemId === ID.bouncy_ball) {
+        gridVx[i] = rand() < 0.5 ? -2 : 2;
+        gridVy[i] = -2;
+        gridLife[i] = 0; gridMeta[i] = 0;
       } else if (elemId === ID.copper || elemId === ID.iron || elemId === ID.wet_concrete || elemId === ID.glue) {
-        gridLife[i] = 0; // Weathering / oxidation / curing progress (0..255)
+        gridLife[i] = 0;
         gridMeta[i] = customMeta != null ? customMeta : 0;
       } else {
         gridLife[i] = 0;
@@ -646,6 +751,7 @@ window.DorvimEngine = (function () {
       const prev = gridId[i];
       if (prev === 0) return;
       if (prev === ID.portal_blue || prev === ID.portal_orange) portalsDirty = true;
+      else if (prev === ID.wifi) wifiDirty = true;
       gridId[i] = 0;
       gridTemp[i] = AMBIENT_TEMP;
       gridVar[i] = 0;
@@ -653,20 +759,29 @@ window.DorvimEngine = (function () {
       gridLife[i] = 0;
       gridCharge[i] = 0;
       gridMeta[i] = 0;
+      gridVx[i] = 0;
+      gridVy[i] = 0;
+      gridPress[i] = 0;
       wake(x, y);
     }
 
     function swapCells(i1, i2, x1, y1, x2, y2) {
       let t;
-      t = gridId[i1]; gridId[i1] = gridId[i2]; gridId[i2] = t;
+      const id1 = gridId[i1], id2 = gridId[i2];
+      gridId[i1] = id2; gridId[i2] = id1;
       t = gridTemp[i1]; gridTemp[i1] = gridTemp[i2]; gridTemp[i2] = t;
       t = gridVar[i1]; gridVar[i1] = gridVar[i2]; gridVar[i2] = t;
       t = gridPal[i1]; gridPal[i1] = gridPal[i2]; gridPal[i2] = t;
       t = gridLife[i1]; gridLife[i1] = gridLife[i2]; gridLife[i2] = t;
       t = gridCharge[i1]; gridCharge[i1] = gridCharge[i2]; gridCharge[i2] = t;
       t = gridMeta[i1]; gridMeta[i1] = gridMeta[i2]; gridMeta[i2] = t;
+      t = gridVx[i1]; gridVx[i1] = gridVx[i2]; gridVx[i2] = t;
+      t = gridVy[i1]; gridVy[i1] = gridVy[i2]; gridVy[i2] = t;
+      t = gridPress[i1]; gridPress[i1] = gridPress[i2]; gridPress[i2] = t;
       gridUpdated[i1] = stepStamp;
       gridUpdated[i2] = stepStamp;
+      if (elSlowEco[id1]) chunkEco[(y2 >> 4) * cw + (x2 >> 4)] = 1;
+      if (elSlowEco[id2]) chunkEco[(y1 >> 4) * cw + (x1 >> 4)] = 1;
       wake(x1, y1);
       wake(x2, y2);
     }
@@ -680,6 +795,9 @@ window.DorvimEngine = (function () {
       gridLife[i2] = gridLife[i1];
       gridCharge[i2] = gridCharge[i1];
       gridMeta[i2] = gridMeta[i1];
+      gridVx[i2] = gridVx[i1];
+      gridVy[i2] = gridVy[i1];
+      gridPress[i2] = gridPress[i1];
       gridUpdated[i2] = stepStamp;
 
       gridId[i1] = 0;
@@ -689,7 +807,12 @@ window.DorvimEngine = (function () {
       gridLife[i1] = 0;
       gridCharge[i1] = 0;
       gridMeta[i1] = 0;
-      if (elWeatherable[movedId]) chunkWeather[(y2 >> 4) * cw + (x2 >> 4)] = 1;
+      gridVx[i1] = 0;
+      gridVy[i1] = 0;
+      gridPress[i1] = 0;
+      const ci2 = (y2 >> 4) * cw + (x2 >> 4);
+      if (elWeatherable[movedId]) chunkWeather[ci2] = 1;
+      if (elSlowEco[movedId]) chunkEco[ci2] = 1;
       wake(x1, y1);
       wake(x2, y2);
     }
@@ -704,10 +827,19 @@ window.DorvimEngine = (function () {
       const prevTemp = gridTemp[i];
       setCell(x, y, newId);
       if (keepTemp) gridTemp[i] = prevTemp;
+      notifyDiscover(newId);
+    }
+
+    function hasNeighbor(x, y, targetId) {
+      if (x > 0 && gridId[y * w + x - 1] === targetId) return true;
+      if (x < w - 1 && gridId[y * w + x + 1] === targetId) return true;
+      if (y > 0 && gridId[(y - 1) * w + x] === targetId) return true;
+      if (y < h - 1 && gridId[(y + 1) * w + x] === targetId) return true;
+      return false;
     }
 
     // -----------------------------------------------------------------------
-    // Enhanced Advecting Wind Field (Really moves powders & liquids!)
+    // Advecting Wind Field (Really moves powders, waves & sails!)
     // -----------------------------------------------------------------------
     function addWind(gx, gy, vx, vy, radius, silent) {
       const r = Math.max(1, Math.ceil(radius / WIND_STEP));
@@ -726,7 +858,6 @@ window.DorvimEngine = (function () {
           const wi = wy * windW + wx;
           windVx[wi] = Math.max(-10, Math.min(10, windVx[wi] + vx * falloff));
           windVy[wi] = Math.max(-10, Math.min(10, windVy[wi] + vy * falloff));
-          // Wake chunks touched by wind so resting sand & water ponds respond IMMEDIATELY
           const px = Math.min(w - 1, Math.max(0, wx * WIND_STEP + 4));
           const py = Math.min(h - 1, Math.max(0, wy * WIND_STEP + 4));
           wake(px, py);
@@ -734,10 +865,10 @@ window.DorvimEngine = (function () {
           if (py + 8 < h) wake(px, py + 8);
         }
       }
-      if (!silent && rand() < 0.62 && fxWindLines.length < 85) {
+      if (!silent && rand() < 0.62 && fxWindLines.length < 90) {
         fxWindLines.push({
-          x: gx * CELL_SIZE + (rand() - 0.5) * radius * CELL_SIZE * 1.1,
-          y: gy * CELL_SIZE + (rand() - 0.5) * radius * CELL_SIZE * 1.1,
+          x: gx * cellSize + (rand() - 0.5) * radius * cellSize * 1.1,
+          y: gy * cellSize + (rand() - 0.5) * radius * cellSize * 1.1,
           vx: vx * 2.8,
           vy: vy * 2.8,
           life: 16 + rand() * 14,
@@ -767,14 +898,12 @@ window.DorvimEngine = (function () {
       const n = windW * windH;
 
       if (doDiffuse) {
-        // Gentle advection & diffusion so wind gusts propagate smoothly across the stage!
         for (let wy = 0; wy < windH; wy++) {
           const row = wy * windW;
           for (let wx = 0; wx < windW; wx++) {
             const i = row + wx;
             let vx = windVx[i];
             let vy = windVy[i];
-            // Sample slightly upwind + smooth neighbors
             const sx = wx - (vx > 0.6 ? 1 : (vx < -0.6 ? -1 : 0));
             const sy = wy - (vy > 0.6 ? 1 : (vy < -0.6 ? -1 : 0));
             if (sx >= 0 && sx < windW && sy >= 0 && sy < windH && (sx !== wx || sy !== wy)) {
@@ -789,7 +918,6 @@ window.DorvimEngine = (function () {
             windVxTmp[i] = vx;
             windVyTmp[i] = vy;
 
-            // Keep chunks awake where strong wind blows
             if (vx > 0.35 || vx < -0.35 || vy > 0.35 || vy < -0.35) {
               const gx = Math.min(w - 1, wx * WIND_STEP + 4);
               const gy = Math.min(h - 1, wy * WIND_STEP + 4);
@@ -813,10 +941,10 @@ window.DorvimEngine = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Ballistic Flying Cells (Shockwave debris, splashes & Grab flings!)
+    // Ballistic Flying Cells (Splashes, Pressurized Jets, Debris & Flings!)
     // -----------------------------------------------------------------------
     function spawnFlyingCell(x, y, vx, vy, id, temp, pal, varAmt, life, meta) {
-      if (id === 0 || flyingCells.length >= 620) return false;
+      if (id === 0 || flyingCells.length >= 680) return false;
       flyingCells.push({
         x, y, vx, vy, id,
         temp: temp != null ? temp : LIST[id].temp,
@@ -841,19 +969,29 @@ window.DorvimEngine = (function () {
           gridPal[pi] = fc.pal;
           gridVar[pi] = fc.varAmt;
           if (fc.life) gridLife[pi] = fc.life;
+          // Preserve kinetic momentum upon landing for continuous liquid splashes!
+          if (elState[fc.id] === STATE.LIQUID) {
+            gridVx[pi] = Math.max(-7, Math.min(7, Math.round(fc.vx * 1.4)));
+            gridVy[pi] = Math.max(0, Math.min(6, Math.round(fc.vy)));
+            if (elIsWaterLike[fc.id]) gridLife[pi] = Math.min(20, Math.max(gridLife[pi], 10));
+          }
           return true;
         }
         return false;
       };
 
       if (tryPlace(cx, cy)) return true;
-      for (let rad = 1; rad <= 4; rad++) {
-        for (let dy = -rad; dy <= rad; dy++) {
-          for (let dx = -rad; dx <= rad; dx++) {
-            if (Math.abs(dx) !== rad && Math.abs(dy) !== rad) continue;
-            if (tryPlace(cx + dx, cy + dy)) return true;
-          }
-        }
+      // Search outward ONLY through non-solid reachable cells (never phase through walls!)
+      const checkOrder = [[0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+      for (let k = 0; k < checkOrder.length; k++) {
+        if (tryPlace(cx + checkOrder[k][0], cy + checkOrder[k][1])) return true;
+      }
+      // Second ring only if an intermediate cell wasn't a solid wall
+      for (let k = 0; k < 4; k++) {
+        const mx = cx + DX4[k], my = cy + DY4[k];
+        if (mx < 0 || mx >= w || my < 0 || my >= h) continue;
+        if (elState[gridId[my * w + mx]] === STATE.SOLID) continue;
+        if (tryPlace(cx + DX4[k] * 2, cy + DY4[k] * 2)) return true;
       }
       return false;
     }
@@ -863,20 +1001,16 @@ window.DorvimEngine = (function () {
       for (let i = flyingCells.length - 1; i >= 0; i--) {
         const fc = flyingCells[i];
         fc.age++;
-        const prevX = fc.x;
-        const prevY = fc.y;
 
-        // Gravity + wind drag
-        if (!zeroG) fc.vy += 0.15;
+        if (!zeroG) fc.vy += 0.16;
         if (hasWind) {
           const wf = Math.max(0.18, elWind[fc.id]);
           fc.vx += getWindX(fc.x | 0, fc.y | 0) * wf * 0.04;
           fc.vy += getWindY(fc.x | 0, fc.y | 0) * wf * 0.04;
         }
-        fc.vx *= 0.992;
-        fc.vy *= 0.992;
+        fc.vx *= 0.993;
+        fc.vy *= 0.993;
 
-        // Substep movement so fast debris doesn't skip walls
         const dist = Math.hypot(fc.vx, fc.vy);
         const steps = Math.max(1, Math.min(6, Math.ceil(dist)));
         const sx = fc.vx / steps;
@@ -890,22 +1024,34 @@ window.DorvimEngine = (function () {
           const iy = Math.round(ny);
 
           if (ix < 0 || ix >= w || iy < 0 || iy >= h) {
+            if (fc.id === ID.bouncy_ball && fc.age < 150) {
+              if (ix < 0 || ix >= w) fc.vx = -fc.vx * 0.84;
+              if (iy >= h) { fc.vy = -Math.abs(fc.vy) * 0.84; if (Math.abs(fc.vy) < 0.7) { depositCellNear(Math.round(fc.x), h - 1, fc); hit = true; } }
+              if (iy < 0) fc.vy = Math.abs(fc.vy) * 0.8;
+              Audio.playBounce();
+              break;
+            }
             if (iy >= h - 1 || ix <= 0 || ix >= w - 1) {
               depositCellNear(Math.round(fc.x), Math.round(fc.y), fc);
               hit = true;
               break;
             }
-            // Out top -> bounce back slightly or disappear if way above
             if (iy < -16) { hit = true; break; }
             fc.x = nx; fc.y = ny;
             continue;
           }
 
-          const hitId = gridId[iy * w + ix];
+          const hitIdx = iy * w + ix;
+          const hitId = gridId[hitIdx];
           if (hitId !== 0 && elState[hitId] !== STATE.GAS && fc.age > 1) {
-            // High-speed impact physics!
-            if (fc.id === ID.cluster_sub || fc.id === ID.bomb || fc.id === ID.nitro) {
-              explode(ix, iy, fc.id === ID.cluster_sub ? 8 : (fc.id === ID.nitro ? 15 : 11));
+            // Pass through electrified open E-Wall!
+            if (hitId === ID.e_wall && gridCharge[hitIdx] > 0) {
+              fc.x = nx; fc.y = ny;
+              continue;
+            }
+            if (fc.id === ID.cluster_sub || fc.id === ID.bomb || fc.id === ID.nitro || fc.id === ID.flashbang) {
+              if (fc.id === ID.flashbang) detonateFlashbang(ix, iy);
+              else explode(ix, iy, fc.id === ID.cluster_sub ? 8 : (fc.id === ID.nitro ? 15 : 11));
               hit = true;
               break;
             }
@@ -914,8 +1060,8 @@ window.DorvimEngine = (function () {
               hit = true;
               break;
             }
-            // Fast solid chunk smashing fragile glass/ice!
-            if (dist > 2.4 && elDensity[fc.id] >= 1.8 && (hitId === ID.glass || hitId === ID.ice)) {
+            // Fast heavy chunk smashing fragile glass/ice!
+            if (dist > 2.4 && elDensity[fc.id] >= 1.8 && (hitId === ID.glass || hitId === ID.stained_glass || hitId === ID.ice)) {
               const shId = elShatterId[hitId] || ID.sand;
               clearCell(ix, iy);
               spawnFlyingCell(ix, iy, fc.vx * 0.6 + (rand() - 0.5) * 1.4, fc.vy * 0.6 - 0.5, shId, 22, 0, 0, 0, 0);
@@ -924,14 +1070,28 @@ window.DorvimEngine = (function () {
               fc.x = nx; fc.y = ny;
               continue;
             }
-            // Bounce off rubber or spring!
-            if ((hitId === ID.rubber || hitId === ID.spring) && fc.age < 90) {
-              fc.vy = -Math.abs(fc.vy) * (hitId === ID.spring ? 1.15 : 0.72) - 0.8;
-              fc.vx *= 0.85;
+            // Bouncy ball or rubber/spring elastic bounce!
+            if ((fc.id === ID.bouncy_ball || hitId === ID.rubber || hitId === ID.spring) && fc.age < 130 && dist > 0.75) {
+              const restit = hitId === ID.spring ? 1.14 : (fc.id === ID.bouncy_ball ? 0.84 : 0.72);
+              // Determine surface normal roughly
+              const sideHit = (Math.round(fc.x) !== ix);
+              const vertHit = (Math.round(fc.y) !== iy);
+              if (sideHit && !vertHit) fc.vx = -fc.vx * restit;
+              else {
+                fc.vy = -Math.abs(fc.vy) * restit - (hitId === ID.spring ? 1.2 : 0.25);
+                fc.vx *= 0.92;
+              }
               Audio.playBounce();
               break;
             }
-            // Land right before impact
+            // Splash impulse when falling into liquid!
+            if (elState[hitId] === STATE.LIQUID) {
+              const pushDir = fc.vx >= 0 ? 1 : -1;
+              gridVx[hitIdx] = Math.max(-7, Math.min(7, gridVx[hitIdx] + pushDir * 3));
+              if (elIsWaterLike[hitId]) gridLife[hitIdx] = 16;
+              wake(ix, iy);
+              if (dist > 2.0 && Audio.playSplash) Audio.playSplash();
+            }
             depositCellNear(Math.round(fc.x), Math.round(fc.y), fc);
             hit = true;
             break;
@@ -941,28 +1101,24 @@ window.DorvimEngine = (function () {
           fc.y = ny;
         }
 
-        if (hit || fc.age > 180) {
+        if (hit || fc.age > 190) {
           if (!hit && inBounds(Math.round(fc.x), Math.round(fc.y))) {
             depositCellNear(Math.round(fc.x), Math.round(fc.y), fc);
           }
-          // Swap-remove O(1)
           flyingCells[i] = flyingCells[flyingCells.length - 1];
           flyingCells.pop();
-        } else {
-          fc.prevX = prevX;
-          fc.prevY = prevY;
         }
       }
     }
 
     // -----------------------------------------------------------------------
-    // FX, Realistic Propagating Occluded Shockwaves & Explosions
+    // FX, Propagating Occluded Shockwaves & Explosions
     // -----------------------------------------------------------------------
     function spawnFxParticle(gx, gy, vx, vy, r, g, b, life, sizePx) {
-      if (fxParticles.length >= 320) return;
+      if (fxParticles.length >= 280) return;
       fxParticles.push({
-        x: gx * CELL_SIZE,
-        y: gy * CELL_SIZE,
+        x: gx * cellSize,
+        y: gy * cellSize,
         vx, vy, r, g, b,
         life, maxLife: life,
         size: sizePx || 3
@@ -970,12 +1126,12 @@ window.DorvimEngine = (function () {
     }
 
     function spawnRing(gx, gy, maxRadius, r, g, b) {
-      if (fxRings.length >= 24) return;
+      if (fxRings.length >= 20) return;
       fxRings.push({
-        x: gx * CELL_SIZE,
-        y: gy * CELL_SIZE,
+        x: gx * cellSize,
+        y: gy * cellSize,
         radius: 4,
-        maxRadius: maxRadius * CELL_SIZE,
+        maxRadius: maxRadius * cellSize,
         r, g, b,
         life: 16,
         maxLife: 16
@@ -984,15 +1140,12 @@ window.DorvimEngine = (function () {
 
     function spawnShockwave(cx, cy, power, opts) {
       opts = opts || {};
-      if (shockwaves.length >= 14) {
-        shockwaves.shift();
-      }
+      if (shockwaves.length >= 12) shockwaves.shift();
       const maxR = Math.min(Math.max(w, h) * 0.85, Math.round(power * 3.2 + 8));
       const sectors = new Float32Array(SHOCK_SECTORS);
       sectors.fill(1.0);
       shockwaves.push({
-        cx, cy,
-        power,
+        cx, cy, power,
         curR: opts.startR != null ? opts.startR : Math.max(2, power * 0.35),
         maxR,
         speed: 1.9 + power * 0.055,
@@ -1005,7 +1158,6 @@ window.DorvimEngine = (function () {
     }
 
     function stepShockwaves() {
-      // Handle delayed secondary blasts (thermobaric double shockwave)
       for (let i = pendingBlasts.length - 1; i >= 0; i--) {
         const pb = pendingBlasts[i];
         pb.delay--;
@@ -1032,11 +1184,9 @@ window.DorvimEngine = (function () {
         const rMid = (prevR + sw.curR) * 0.5;
         const distNorm = rMid / sw.maxR;
         const basePressure = sw.power * Math.pow(Math.max(0, 1 - distNorm), 1.32);
-
         if (basePressure < 0.32) continue;
 
-        // Sample expanding wavefront shell radially
-        const numSamples = Math.max(24, Math.min(260, Math.ceil(2 * Math.PI * rMid * 1.1)));
+        const numSamples = Math.max(24, Math.min(240, Math.ceil(2 * Math.PI * rMid * 1.05)));
         const angleStep = (Math.PI * 2) / numSamples;
         const radSteps = Math.max(1, Math.ceil(sw.speed));
 
@@ -1052,11 +1202,10 @@ window.DorvimEngine = (function () {
           const cosA = Math.cos(ang);
           const sinA = Math.sin(ang);
 
-          // Inject radial blast wind along the moving shock front
           if ((a & 3) === 0) {
             const wxp = sw.cx + cosA * rMid;
             const wyp = sw.cy + sinA * rMid;
-            if (inBounds(wxp | 0, wyp | 0)) {
+            if (wxp >= 0 && wxp < w && wyp >= 0 && wyp < h) {
               const wImp = Math.min(5.5, pressure * 0.42);
               addWind(wxp, wyp, cosA * wImp, sinA * wImp, Math.max(4, sw.power * 0.45), true);
             }
@@ -1074,11 +1223,11 @@ window.DorvimEngine = (function () {
 
             const st = elState[cid];
 
-            // Sympathetic chain detonation when shockwave strikes explosives!
+            // Sympathetic chain detonation!
             if (
               (cid === ID.nitro && pressure > 1.4) ||
               ((cid === ID.tnt || cid === ID.bomb || cid === ID.c4 || cid === ID.landmine ||
-                cid === ID.thermobaric || cid === ID.cluster_bomb || cid === ID.nuke) && pressure > 4.2) ||
+                cid === ID.thermobaric || cid === ID.cluster_bomb || cid === ID.nuke || cid === ID.flashbang) && pressure > 4.2) ||
               (cid === ID.gunpowder && pressure > 3.2)
             ) {
               gridTemp[idx] = 650;
@@ -1090,13 +1239,8 @@ window.DorvimEngine = (function () {
 
             if (st === STATE.SOLID) {
               const resist = elBlastResist[cid];
+              if (resist >= 0.5) sw.sectors[sec] *= Math.max(0.18, 1 - resist * 0.42);
 
-              // Realistic blast shadow / occlusion behind tough solids!
-              if (resist >= 0.5) {
-                sw.sectors[sec] *= Math.max(0.18, 1 - resist * 0.42);
-              }
-
-              // Shatter / dislodgement threshold increases nonlinearly with blast resistance
               const thresh = resist * resist * 22.0 + 1.15;
               if (resist < 0.99 && pressure > thresh) {
                 const excess = pressure - thresh;
@@ -1108,22 +1252,14 @@ window.DorvimEngine = (function () {
                   const pal = gridPal[idx];
                   clearCell(x, y);
                   if (rand() < 0.65) {
-                    spawnFlyingCell(
-                      x, y,
-                      cosA * spd + (rand() - 0.5) * 0.7,
-                      sinA * spd - 0.6 - rand() * 0.7,
-                      debrisId, tmp, pal, 0, 0, 0
-                    );
+                    spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.7, sinA * spd - 0.6 - rand() * 0.7, debrisId, tmp, pal, 0, 0, 0);
                   } else if (debrisId !== cid) {
                     setCell(x, y, debrisId);
                   }
-                  if (cid === ID.glass || cid === ID.ice) Audio.playShatter && Audio.playShatter();
+                  if (cid === ID.glass || cid === ID.stained_glass || cid === ID.ice) Audio.playShatter && Audio.playShatter();
                   gridUpdated[idx] = stepStamp;
                 }
-              } else if (
-                (cid === ID.leaf || cid === ID.flower || cid === ID.vine || cid === ID.web || cid === ID.grass) &&
-                pressure > 1.2 && rand() < 0.42
-              ) {
+              } else if ((cid === ID.leaf || cid === ID.flower || cid === ID.vine || cid === ID.web || cid === ID.grass) && pressure > 1.2 && rand() < 0.42) {
                 const outId = cid === ID.leaf ? ID.petal : (cid === ID.web ? 0 : cid);
                 clearCell(x, y);
                 if (outId) {
@@ -1133,29 +1269,29 @@ window.DorvimEngine = (function () {
                 gridUpdated[idx] = stepStamp;
               }
             } else if (st === STATE.LIQUID) {
-              // Dramatic shockwave impact on liquids: craters, splashes & waves!
+              // Oobleck resists shockwaves by hardening momentarily!
+              if (cid === ID.oobleck) {
+                gridLife[idx] = 24;
+                sw.sectors[sec] *= 0.85;
+                gridUpdated[idx] = stepStamp;
+                continue;
+              }
               const dens = Math.max(0.65, elDensity[cid]);
               const imp = pressure / dens;
-              if (imp > 1.8 && rand() < Math.min(0.88, imp * 0.24)) {
+              if (imp > 1.6 && rand() < Math.min(0.88, imp * 0.26)) {
                 const spd = Math.min(6.4, 1.1 + imp * 0.38 + rand() * 0.8);
-                const tmp = gridTemp[idx];
-                const pal = gridPal[idx];
-                const v = gridVar[idx];
+                const tmp = gridTemp[idx], pal = gridPal[idx], v = gridVar[idx];
                 clearCell(x, y);
-                spawnFlyingCell(
-                  x, y,
-                  cosA * spd + (rand() - 0.5) * 0.6,
-                  sinA * spd - 0.9 - imp * 0.16,
-                  cid, tmp, pal, v, 0, 0
-                );
+                spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.6, sinA * spd - 0.9 - imp * 0.16, cid, tmp, pal, v, 16, 0);
                 gridUpdated[idx] = stepStamp;
-              } else if (imp > 0.55) {
-                // Ripple / surge displacement even far from the blast!
+              } else if (imp > 0.45) {
+                // Inject real hydrodynamic wave surge!
+                gridVx[idx] = Math.max(-7, Math.min(7, gridVx[idx] + Math.round(cosA * 4)));
+                if (elIsWaterLike[cid]) gridLife[idx] = 18;
+                wake(x, y);
                 const tx = x + (cosA > 0.25 ? 1 : (cosA < -0.25 ? -1 : 0));
                 const ty = y + (sinA > 0.3 ? 1 : -1);
-                if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) {
-                  moveCell(idx, ty * w + tx, x, y, tx, ty);
-                }
+                if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(idx, ty * w + tx, x, y, tx, ty);
               }
             } else if (st === STATE.POWDER || st === STATE.CREATURE) {
               const dens = Math.max(0.45, elDensity[cid]);
@@ -1163,34 +1299,20 @@ window.DorvimEngine = (function () {
               if (cid === ID.human_head) continue;
               if (imp > 1.25 && rand() < Math.min(0.9, imp * 0.28)) {
                 const spd = Math.min(6.5, 1.2 + imp * 0.42 + rand() * 0.8);
-                const tmp = gridTemp[idx];
-                const pal = gridPal[idx];
-                const v = gridVar[idx];
-                const meta = gridMeta[idx];
-                if (cid === ID.human && y > 0 && gridId[(y - 1) * w + x] === ID.human_head) {
-                  clearCell(x, y - 1);
-                }
+                const tmp = gridTemp[idx], pal = gridPal[idx], v = gridVar[idx], meta = gridMeta[idx];
+                if (cid === ID.human && y > 0 && gridId[(y - 1) * w + x] === ID.human_head) clearCell(x, y - 1);
                 clearCell(x, y);
-                spawnFlyingCell(
-                  x, y,
-                  cosA * spd + (rand() - 0.5) * 0.7,
-                  sinA * spd - 0.85 - imp * 0.14,
-                  cid, tmp, pal, v, 0, meta
-                );
+                spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.7, sinA * spd - 0.85 - imp * 0.14, cid, tmp, pal, v, 0, meta);
                 gridUpdated[idx] = stepStamp;
               } else if (imp > 0.45) {
                 const tx = x + (cosA >= 0 ? 1 : -1);
                 const ty = y - (rand() < 0.45 ? 1 : 0);
-                if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) {
-                  moveCell(idx, ty * w + tx, x, y, tx, ty);
-                }
+                if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(idx, ty * w + tx, x, y, tx, ty);
               }
             } else if (st === STATE.GAS || st === STATE.ENERGY) {
               const tx = x + Math.round(cosA * 2);
               const ty = y + Math.round(sinA * 2);
-              if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) {
-                moveCell(idx, ty * w + tx, x, y, tx, ty);
-              }
+              if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(idx, ty * w + tx, x, y, tx, ty);
             }
           }
         }
@@ -1205,16 +1327,16 @@ window.DorvimEngine = (function () {
       const spawnLava = !!opts.lava;
       const nuclear = !!opts.nuclear;
       const pureShock = !!opts.pureShock;
+      const fireId = opts.fireId || (nuclear ? ID.plasma : ID.fire);
 
       shakeMag = Math.min(18, shakeMag + radius * 0.48);
-      if (radius >= 18) {
-        flashAlpha = Math.min(0.65, radius * 0.018);
+      if (radius >= 16 || opts.flash) {
+        flashAlpha = Math.min(0.75, opts.flash || (radius * 0.018));
         flashColor = nuclear ? '220,255,216' : `${ringColor[0]},${ringColor[1]},${ringColor[2]}`;
       }
       spawnRing(cx, cy, radius * 1.4, ringColor[0], ringColor[1], ringColor[2]);
       Audio.playExplosion(radius / 11);
 
-      // Launch real physical propagating shockwave scaled to explosion size!
       spawnShockwave(cx, cy, radius, {
         color: ringColor,
         nuclear,
@@ -1252,7 +1374,7 @@ window.DorvimEngine = (function () {
             const breakChance = (1 - distRatio * 0.7) * (1 - elBlastResist[cid] * 0.92);
             if (cid === 0 || rand() < breakChance) {
               if (distRatio < 0.48 && rand() < 0.58) {
-                setCell(x, y, spawnLava && rand() < 0.45 ? ID.lava : (nuclear ? ID.plasma : ID.fire));
+                setCell(x, y, spawnLava && rand() < 0.45 ? ID.lava : fireId);
                 gridTemp[idx] = heat;
               } else if (nuclear && rand() < 0.14) {
                 setCell(x, y, ID.radiation, randInt(8));
@@ -1270,37 +1392,20 @@ window.DorvimEngine = (function () {
         }
       }
 
-      // Radial blast wind burst
       const windRings = 10;
       const windStr = Math.min(7.5, 1.8 + radius * 0.22);
       for (let a = 0; a < windRings; a++) {
         const ang = (a / windRings) * Math.PI * 2;
-        addWind(
-          cx + Math.cos(ang) * radius * 0.45,
-          cy + Math.sin(ang) * radius * 0.45,
-          Math.cos(ang) * windStr,
-          Math.sin(ang) * windStr,
-          radius * 0.85,
-          true
-        );
+        addWind(cx + Math.cos(ang) * radius * 0.45, cy + Math.sin(ang) * radius * 0.45, Math.cos(ang) * windStr, Math.sin(ang) * windStr, radius * 0.85, true);
       }
 
-      // Visual blast sparks
-      const count = Math.min(34, Math.floor(radius * 1.9));
+      const count = Math.min(32, Math.floor(radius * 1.8));
       for (let k = 0; k < count; k++) {
         const ang = rand() * Math.PI * 2;
         const spd = 1.6 + rand() * (radius * 0.36);
-        spawnFxParticle(
-          cx, cy,
-          Math.cos(ang) * spd,
-          Math.sin(ang) * spd - 0.7,
-          ringColor[0], ringColor[1], ringColor[2],
-          16 + rand() * 18,
-          2 + rand() * 2.8
-        );
+        spawnFxParticle(cx, cy, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.7, ringColor[0], ringColor[1], ringColor[2], 16 + rand() * 18, 2 + rand() * 2.8);
       }
 
-      // Nuclear fallout mushroom ash cloud
       if (nuclear && radius >= 24) {
         for (let k = 0; k < 22; k++) {
           const ax = cx + randInt(radius) - (radius >> 1);
@@ -1310,6 +1415,35 @@ window.DorvimEngine = (function () {
           }
         }
       }
+    }
+
+    function detonateCluster(cx, cy) {
+      explode(cx, cy, 11, { heat: 950, color: [255, 162, 72] });
+      for (let k = 0; k < 7; k++) {
+        const ang = -Math.PI * 0.15 - rand() * Math.PI * 0.7;
+        const spd = 2.6 + rand() * 2.2;
+        spawnFlyingCell(cx, Math.max(1, cy - 2), Math.cos(ang) * spd, Math.sin(ang) * spd, ID.cluster_sub, 200, 0, 0, 0, 0);
+      }
+    }
+
+    function detonateThermobaric(cx, cy) {
+      explode(cx, cy, 14, { heat: 1200, color: [255, 198, 112] });
+      pendingBlasts.push({ cx, cy, delay: 9, radius: 24, opts: { heat: 1700, color: [255, 142, 58] } });
+    }
+
+    function detonateFlashbang(cx, cy) {
+      explode(cx, cy, 14, { pureShock: true, flash: 0.82, color: [248, 252, 255] });
+      for (let k = 0; k < 14; k++) {
+        const ang = rand() * Math.PI * 2;
+        const sx = Math.round(cx + Math.cos(ang) * 3);
+        const sy = Math.round(cy + Math.sin(ang) * 3);
+        if (inBounds(sx, sy) && gridId[sy * w + sx] === 0) setCell(sx, sy, ID.spark);
+      }
+    }
+
+    function detonateNuke(cx, cy) {
+      explode(cx, cy, 32, { heat: 3200, nuclear: true, color: [212, 255, 186] });
+      pendingBlasts.push({ cx, cy, delay: 7, radius: 28, opts: { pureShock: true, nuclear: true, color: [240, 252, 255] } });
     }
 
     function strikeLightning(startX, startY) {
@@ -1327,7 +1461,14 @@ window.DorvimEngine = (function () {
           gridTemp[idx] = Math.min(2200, gridTemp[idx] + 1100);
           wake(x, y);
           if (cid === ID.sand || cid === ID.wet_sand) {
-            setCell(x, y, ID.glass);
+            transformCell(idx, ID.glass, false);
+          } else if (cid === ID.primordial_soup) {
+            // Lightning + Primordial Soup -> Origin of Life!
+            const births = [ID.algae, ID.bacteria, ID.fish, ID.worm, ID.seed, ID.jellyfish];
+            const chosen = births[randInt(births.length)];
+            transformCell(idx, chosen, false);
+            notifyDiscover(ID.algae);
+            Audio.playChime();
           } else if (elConduct[cid] > 0.2) {
             gridCharge[idx] = 4;
           } else if (elFlammable[cid] > 0.2) {
@@ -1353,8 +1494,8 @@ window.DorvimEngine = (function () {
     }
 
     function burstFirework(cx, cy, palIdx) {
-      const el = LIST[ID.firework_spark];
-      const col = el.palette[palIdx % el.palette.length];
+      const pal = elPalettes[ID.firework_spark];
+      const col = pal[palIdx % pal.length];
       Audio.playPop(false);
       spawnRing(cx, cy, 10, col[0], col[1], col[2]);
 
@@ -1367,7 +1508,7 @@ window.DorvimEngine = (function () {
         const sy = Math.round(cy + Math.sin(ang) * (2 + rand() * 3));
         if (inBounds(sx, sy) && gridId[sy * w + sx] === 0) {
           setCell(sx, sy, ID.firework_spark, palIdx);
-          gridPal[sy * w + sx] = palIdx % el.palette.length;
+          gridPal[sy * w + sx] = palIdx % pal.length;
         }
       }
     }
@@ -1394,27 +1535,20 @@ window.DorvimEngine = (function () {
           if (!allowSolids && st === STATE.SOLID) continue;
 
           grabHeld.push({
-            dx: x - gx,
-            dy: y - gy,
-            id: cid,
-            temp: gridTemp[idx],
-            varAmt: gridVar[idx],
-            pal: gridPal[idx],
-            life: gridLife[idx],
-            charge: gridCharge[idx],
-            meta: gridMeta[idx],
+            dx: x - gx, dy: y - gy, id: cid,
+            temp: gridTemp[idx], varAmt: gridVar[idx], pal: gridPal[idx],
+            life: gridLife[idx], charge: gridCharge[idx], meta: gridMeta[idx],
             isSolid: st === STATE.SOLID
           });
           clearCell(x, y);
           scooped++;
 
-          // Keep human head paired with body!
           if (cid === ID.human && y > 0 && gridId[(y - 1) * w + x] === ID.human_head && grabHeld.length < MAX_GRAB_CELLS) {
             const hi = (y - 1) * w + x;
             grabHeld.push({
-              dx: x - gx, dy: y - 1 - gy,
-              id: ID.human_head, temp: gridTemp[hi], varAmt: gridVar[hi],
-              pal: gridPal[hi], life: 0, charge: 0, meta: gridMeta[hi], isSolid: false
+              dx: x - gx, dy: y - 1 - gy, id: ID.human_head,
+              temp: gridTemp[hi], varAmt: gridVar[hi], pal: gridPal[hi],
+              life: 0, charge: 0, meta: gridMeta[hi], isSolid: false
             });
             clearCell(x, y - 1);
           }
@@ -1425,10 +1559,7 @@ window.DorvimEngine = (function () {
 
     function startGrab(gx, gy, radius) {
       grabActive = true;
-      grabX = gx;
-      grabY = gy;
-      grabVx = 0;
-      grabVy = 0;
+      grabX = gx; grabY = gy; grabVx = 0; grabVy = 0;
       grabRadius = Math.max(2, radius);
       grabHeld.length = 0;
       const got = scoopCellsAt(gx, gy, grabRadius, true);
@@ -1445,16 +1576,13 @@ window.DorvimEngine = (function () {
         grabVy = grabVy * 0.5 + dy * 0.5;
         grabLastMoveMs = performance.now();
       }
-      grabX = gx;
-      grabY = gy;
+      grabX = gx; grabY = gy;
       grabRadius = Math.max(2, radius);
 
-      // If hand started empty in open air, scoop whatever solid/liquid it touches first!
       if (grabHeld.length === 0) {
         const got = scoopCellsAt(gx, gy, grabRadius, true);
         if (got > 0 && Audio.playGrab) Audio.playGrab(true);
-      } else if (grabHeld.length < MAX_GRAB_CELLS * 0.7) {
-        // Continuously pull in additional loose liquids & powders touched while dragging!
+      } else if (grabHeld.length < MAX_GRAB_CELLS * 0.72) {
         scoopCellsAt(gx, gy, Math.max(1, grabRadius - 1), false);
       }
     }
@@ -1465,7 +1593,6 @@ window.DorvimEngine = (function () {
       grabVx *= 0.84;
       grabVy *= 0.84;
 
-      // Continuous tactile attraction field: pulls nearby liquids, powders & creatures smoothly toward the hand!
       const pullR = Math.min(26, Math.round(grabRadius * 2.1 + 3));
       const r2 = pullR * pullR;
       const minX = Math.max(0, grabX - pullR);
@@ -1487,22 +1614,18 @@ window.DorvimEngine = (function () {
           if (st !== STATE.LIQUID && st !== STATE.POWDER && st !== STATE.CREATURE) continue;
           if (cid === ID.human_head) continue;
 
-          // Pull toward cursor!
           if (rand() < 0.58) {
-            const stepX = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
-            const stepY = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
-            const tx = x + stepX;
-            const ty = y + stepY;
+            const tx = x + (dx > 0 ? 1 : (dx < 0 ? -1 : 0));
+            const ty = y + (dy > 0 ? 1 : (dy < 0 ? -1 : 0));
             if (inBounds(tx, ty)) {
               const ti = ty * w + tx;
               if (gridId[ti] === 0) {
                 moveCell(idx, ti, x, y, tx, ty);
               } else if (d2 <= grabRadius * grabRadius && grabHeld.length < MAX_GRAB_CELLS && rand() < 0.25) {
                 grabHeld.push({
-                  dx: x - grabX, dy: y - grabY,
-                  id: cid, temp: gridTemp[idx], varAmt: gridVar[idx],
-                  pal: gridPal[idx], life: gridLife[idx], charge: gridCharge[idx],
-                  meta: gridMeta[idx], isSolid: false
+                  dx: x - grabX, dy: y - grabY, id: cid,
+                  temp: gridTemp[idx], varAmt: gridVar[idx], pal: gridPal[idx],
+                  life: gridLife[idx], charge: gridCharge[idx], meta: gridMeta[idx], isSolid: false
                 });
                 clearCell(x, y);
               }
@@ -1511,7 +1634,6 @@ window.DorvimEngine = (function () {
         }
       }
 
-      // Gently pull held loose liquids/powders slightly tighter into a cohesive floating blob
       for (let i = 0; i < grabHeld.length; i++) {
         const c = grabHeld[i];
         if (!c.isSolid) {
@@ -1527,8 +1649,8 @@ window.DorvimEngine = (function () {
       const spd = Math.hypot(grabVx, grabVy);
       const recentMove = (performance.now() - grabLastMoveMs) < 90;
       const isFling = !paused && recentMove && spd >= 0.9;
-      const clampVx = Math.max(-5.5, Math.min(5.5, grabVx * 1.35));
-      const clampVy = Math.max(-5.5, Math.min(5.5, grabVy * 1.35));
+      const clampVx = Math.max(-5.8, Math.min(5.8, grabVx * 1.4));
+      const clampVy = Math.max(-5.8, Math.min(5.8, grabVy * 1.4));
 
       if (grabHeld.length > 0 && Audio.playGrab) Audio.playGrab(false);
 
@@ -1545,7 +1667,6 @@ window.DorvimEngine = (function () {
             c.id, c.temp, c.pal, c.varAmt, c.life, c.meta
           );
         } else {
-          // Gentle drop: if placing a solid directly onto liquid, displace liquid neatly!
           if (c.isSolid && inBounds(tx, ty)) {
             const ti = ty * w + tx;
             const exist = gridId[ti];
@@ -1566,16 +1687,16 @@ window.DorvimEngine = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Painting & Tools (with optional horizontal Mirror symmetry!)
+    // Painting & Tools (with Replace Mode + Mirror Symmetry!)
     // -----------------------------------------------------------------------
-    function applyToolSingle(gx, gy, tool, elemId, radius, shape, prevGx, prevGy) {
+    function applyToolSingle(gx, gy, tool, elemId, radius, shape, prevGx, prevGy, replaceMode) {
       if (tool === 'wind') {
         const dx = prevGx != null ? (gx - prevGx) : 0;
         const dy = prevGy != null ? (gy - prevGy) : 0;
         const len = Math.hypot(dx, dy);
-        const vx = len > 0.2 ? (dx / len) * 4.2 : 2.6;
-        const vy = len > 0.2 ? (dy / len) * 4.2 : -0.6;
-        addWind(gx, gy, vx, vy, Math.max(8, radius * 1.9), false);
+        const vx = len > 0.2 ? (dx / len) * 4.4 : 2.6;
+        const vy = len > 0.2 ? (dy / len) * 4.4 : -0.6;
+        addWind(gx, gy, vx, vy, Math.max(8, radius * 1.95), false);
         Audio.playPaint('wind');
         return;
       }
@@ -1593,18 +1714,16 @@ window.DorvimEngine = (function () {
       const r = Math.max(0, radius - 1);
       const r2 = (r + 0.5) * (r + 0.5);
 
-      if (tool === 'brush' && (elemId === ID.human || elemId === ID.meteor || elemId === ID.lightning || elemId === ID.tornado || elemId === ID.fireball) && r <= 3) {
-        if (elemId === ID.lightning) {
-          strikeLightning(gx, gy);
-        } else if (inBounds(gx, gy) && gridId[gy * w + gx] === 0) {
-          setCell(gx, gy, elemId);
-          Audio.playPaint(LIST[elemId].sound);
-        }
+      if (tool === 'brush' && elemId === ID.lightning) {
+        strikeLightning(gx, gy);
         return;
       }
 
-      if (tool === 'brush' && elemId === ID.lightning) {
-        strikeLightning(gx, gy);
+      if (tool === 'brush' && (elemId === ID.human || elemId === ID.meteor || elemId === ID.tornado || elemId === ID.fireball) && r <= 3) {
+        if (inBounds(gx, gy) && (replaceMode || gridId[gy * w + gx] === 0)) {
+          setCell(gx, gy, elemId);
+          Audio.playPaint(LIST[elemId].sound);
+        }
         return;
       }
 
@@ -1613,7 +1732,8 @@ window.DorvimEngine = (function () {
       const sparse = tool === 'brush' && (
         elState[elemId] === STATE.CREATURE || elemId === ID.firework ||
         elemId === ID.sapling || elemId === ID.meteor || elemId === ID.balloon ||
-        elemId === ID.tornado || elemId === ID.fireball || elemId === ID.life_seed
+        elemId === ID.tornado || elemId === ID.fireball || elemId === ID.life_seed ||
+        elemId === ID.bouncy_ball
       );
 
       for (let dy = -r; dy <= r; dy++) {
@@ -1630,24 +1750,25 @@ window.DorvimEngine = (function () {
 
           const idx = y * w + x;
           if (tool === 'erase') {
-            if (gridId[idx] !== 0) {
-              clearCell(x, y);
-              painted = true;
-            }
+            if (gridId[idx] !== 0) { clearCell(x, y); painted = true; }
           } else if (tool === 'brush') {
             if (sparse && rand() > (r === 0 ? 1 : 0.055)) continue;
-            if (gridId[idx] === 0 || elState[elemId] === STATE.SOLID || elState[elemId] === STATE.ENERGY) {
-              if (gridId[idx] !== 0 && elState[elemId] !== STATE.SOLID && elState[elemId] !== STATE.ENERGY) continue;
+            const canOverwrite = replaceMode || gridId[idx] === 0 || elState[elemId] === STATE.SOLID || elState[elemId] === STATE.ENERGY;
+            if (canOverwrite) {
               setCell(x, y, elemId);
+              if (elState[elemId] === STATE.LIQUID && prevGx != null) {
+                const mvx = Math.max(-5, Math.min(5, gx - prevGx));
+                if (mvx !== 0) gridVx[idx] = mvx;
+              }
               painted = true;
             }
           } else if (tool === 'heat') {
-            gridTemp[idx] = Math.min(2400, gridTemp[idx] + 45);
+            gridTemp[idx] = Math.min(2600, gridTemp[idx] + 48);
             wake(x, y);
             if (rand() < 0.08) spawnFxParticle(x, y, 0, -0.7, 255, 152, 70, 10, 2);
             painted = true;
           } else if (tool === 'cool') {
-            gridTemp[idx] = Math.max(-210, gridTemp[idx] - 36);
+            gridTemp[idx] = Math.max(-270, gridTemp[idx] - 38);
             wake(x, y);
             if (rand() < 0.08) spawnFxParticle(x, y, 0, 0.5, 138, 214, 248, 10, 2);
             painted = true;
@@ -1661,13 +1782,19 @@ window.DorvimEngine = (function () {
               painted = true;
             }
           } else if (tool === 'mix') {
-            if (gridId[idx] !== 0 && elState[gridId[idx]] !== STATE.SOLID) {
-              const nx = x + randInt(3) - 1;
-              const ny = y + randInt(3) - 1;
-              if (inBounds(nx, ny)) {
-                const ni = ny * w + nx;
+            const cid = gridId[idx];
+            if (cid !== 0 && elState[cid] !== STATE.SOLID) {
+              // True swirling vortex mix!
+              const sx = x + (dy > 0 ? -1 : (dy < 0 ? 1 : (randInt(3) - 1)));
+              const sy = y + (dx > 0 ? 1 : (dx < 0 ? -1 : (randInt(3) - 1)));
+              if (inBounds(sx, sy)) {
+                const ni = sy * w + sx;
                 if (gridId[ni] === 0 || elState[gridId[ni]] !== STATE.SOLID) {
-                  swapCells(idx, ni, x, y, nx, ny);
+                  swapCells(idx, ni, x, y, sx, sy);
+                  if (elState[cid] === STATE.LIQUID) {
+                    gridVx[ni] = dy > 0 ? -3 : 3;
+                    if (elIsWaterLike[cid]) gridLife[ni] = 12;
+                  }
                   painted = true;
                 }
               }
@@ -1685,18 +1812,18 @@ window.DorvimEngine = (function () {
       }
     }
 
-    function applyTool(gx, gy, tool, elemId, radius, shape, prevGx, prevGy, mirror) {
-      applyToolSingle(gx, gy, tool, elemId, radius, shape, prevGx, prevGy);
+    function applyTool(gx, gy, tool, elemId, radius, shape, prevGx, prevGy, mirror, replaceMode) {
+      applyToolSingle(gx, gy, tool, elemId, radius, shape, prevGx, prevGy, replaceMode);
       if (mirror) {
         const mx = w - 1 - gx;
         const pmx = prevGx != null ? (w - 1 - prevGx) : null;
         if (mx !== gx) {
-          applyToolSingle(mx, gy, tool, elemId, radius, shape, pmx, prevGy);
+          applyToolSingle(mx, gy, tool, elemId, radius, shape, pmx, prevGy, replaceMode);
         }
       }
     }
 
-    function applyLine(x0, y0, x1, y1, tool, elemId, radius, shape, mirror) {
+    function applyLine(x0, y0, x1, y1, tool, elemId, radius, shape, mirror, replaceMode) {
       const dx = Math.abs(x1 - x0);
       const dy = Math.abs(y1 - y0);
       const sx = x0 < x1 ? 1 : -1;
@@ -1706,7 +1833,7 @@ window.DorvimEngine = (function () {
       let steps = 0;
 
       while (true) {
-        applyTool(x0, y0, tool, elemId, radius, shape, px, py, mirror);
+        applyTool(x0, y0, tool, elemId, radius, shape, px, py, mirror, replaceMode);
         if (x0 === x1 && y0 === y1) break;
         if (++steps > 600) break;
         px = x0; py = y0;
@@ -1721,7 +1848,7 @@ window.DorvimEngine = (function () {
       const targetId = gridId[startY * w + startX];
       if (targetId === newElemId) return;
 
-      const maxCells = 16000;
+      const maxCells = 18000;
       const stack = [startX, startY];
       const visited = new Uint8Array(size);
       let count = 0;
@@ -1743,7 +1870,7 @@ window.DorvimEngine = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Physics Movement Helpers (Realistic Wind + Zero-G!)
+    // REALISTIC PHYSICS: Powders, Buoyancy, TRUE Hydrodynamic Liquids & Gases
     // -----------------------------------------------------------------------
     function canDisplace(moverId, targetId) {
       if (targetId === 0) return true;
@@ -1773,9 +1900,7 @@ window.DorvimEngine = (function () {
       }
       if (dx !== 0 || dy !== 0) {
         const nx = x + dx, ny = y + dy;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-        }
+        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
       }
       wake(x, y);
     }
@@ -1783,21 +1908,46 @@ window.DorvimEngine = (function () {
     function stepPowder(x, y, i, id) {
       if (zeroG) { stepZeroGDrift(x, y, i, id); return; }
 
-      // REALISTIC WIND INTERACTION WITH BOTH RESTING & FALLING POWDERS!
+      // Buoyant powders & chunks float upward inside denser liquids & surf waves!
+      if (elBuoyant[id]) {
+        if (y > 0) {
+          const ai = i - w;
+          const aid = gridId[ai];
+          if (elState[aid] === STATE.LIQUID && elDensity[aid] > elDensity[id]) {
+            swapCells(i, ai, x, y, x, y - 1);
+            return;
+          }
+        }
+        // Surf horizontal liquid current when floating on surface!
+        if (y < h - 1) {
+          const bi = i + w;
+          const bid = gridId[bi];
+          if (elState[bid] === STATE.LIQUID && elDensity[bid] > elDensity[id]) {
+            const curVx = gridVx[bi];
+            if (curVx !== 0 && rand() < 0.55) {
+              const nx = x + (curVx > 0 ? 1 : -1);
+              if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) {
+                moveCell(i, y * w + nx, x, y, nx, y);
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      // Realistic wind interaction (mid-air deflection + aerodynamic saltation!)
       if (hasWind) {
         const wf = elWind[id];
         if (wf > 0) {
           const wx = getWindX(x, y);
           const wy = getWindY(x, y);
           const absWx = wx < 0 ? -wx : wx;
-          const absWy = wy < 0 ? -wy : wy;
           const airAbove = y > 0 && gridId[i - w] === 0;
           const airBelow = y < h - 1 && gridId[i + w] === 0;
 
           if (absWx > 0.22 || wy < -0.35) {
             const wDir = wx >= 0 ? 1 : -1;
             if (airBelow) {
-              // Mid-air powder deflects strongly with wind & updrafts
               if (absWx > 0.2 && rand() < Math.min(0.94, absWx * wf * 0.45)) {
                 const stepDist = absWx * wf > 1.8 ? 2 : 1;
                 const nx = x + wDir * stepDist;
@@ -1807,15 +1957,13 @@ window.DorvimEngine = (function () {
                   return;
                 }
               }
-              if (wy < -0.55 && y > 0 && rand() < Math.min(0.88, absWy * wf * 0.45) && gridId[i - w] === 0) {
+              if (wy < -0.55 && y > 0 && rand() < Math.min(0.88, -wy * wf * 0.45) && gridId[i - w] === 0) {
                 moveCell(i, i - w, x, y, x, y - 1);
                 return;
               }
             } else if (airAbove || (x > 0 && gridId[i - 1] === 0) || (x < w - 1 && gridId[i + 1] === 0)) {
-              // Resting exposed surface powder: aerodynamic saltation & lift!
               const liftForce = (absWx + Math.max(0, -wy) * 1.4) * wf;
               if (liftForce > 0.42 && rand() < Math.min(0.85, liftForce * 0.34)) {
-                // Strong gust lifts grains upward-downwind into swirling plumes!
                 if (liftForce > 1.9 && airAbove && rand() < 0.24) {
                   const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i], meta = gridMeta[i];
                   clearCell(x, y);
@@ -1828,20 +1976,17 @@ window.DorvimEngine = (function () {
                   moveCell(i, ny * w + nx, x, y, nx, ny);
                   return;
                 }
-                if (airAbove && wy < -0.5 && gridId[i - w] === 0) {
-                  moveCell(i, i - w, x, y, x, y - 1);
-                  return;
-                }
               }
             }
           }
         }
       }
 
-      if (elDensity[id] < 0.7 && rand() < 0.42) {
+      // Light powders flutter gently
+      if (elDensity[id] < 0.55 && rand() < 0.42) {
         const sway = rand() < 0.5 ? -1 : 1;
         const nx = x + sway;
-        if (inBounds(nx, y) && gridId[y * w + nx] === 0) {
+        if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) {
           moveCell(i, y * w + nx, x, y, nx, y);
         } else {
           wake(x, y);
@@ -1849,32 +1994,148 @@ window.DorvimEngine = (function () {
         return;
       }
 
-      if (y >= h - 1) return;
+      if (y >= h - 1) { gridVy[i] = 0; return; }
 
-      const below = (y + 1) * w + x;
+      const below = i + w;
       const bId = gridId[below];
-      if (bId === 0) { moveCell(i, below, x, y, x, y + 1); return; }
+      if (bId === 0) {
+        // Gravity acceleration for falling powders!
+        let vy = gridVy[i];
+        if (vy < 4) vy++;
+        gridVy[i] = vy;
+        let ty = y + 1;
+        const maxFall = 1 + (vy >> 1);
+        for (let s = 2; s <= maxFall && y + s < h; s++) {
+          if (gridId[(y + s) * w + x] === 0) ty = y + s;
+          else break;
+        }
+        moveCell(i, ty * w + x, x, y, x, ty);
+        return;
+      }
+
+      // Pass through open E-Wall!
+      if (bId === ID.e_wall && gridCharge[below] > 0 && y + 2 < h && gridId[below + w] === 0) {
+        moveCell(i, below + w, x, y, x, y + 2);
+        return;
+      }
+
+      // Splash on landing into liquid!
+      if (gridVy[i] >= 2 && elState[bId] === STATE.LIQUID) {
+        gridVx[below] = (rand() < 0.5 ? -1 : 1) * 3;
+        if (elIsWaterLike[bId]) gridLife[below] = 15;
+        if (gridVy[i] >= 3 && Audio.playSplash) Audio.playSplash();
+      }
+      gridVy[i] = 0;
+
       if (canDisplace(id, bId)) { swapCells(i, below, x, y, x, y + 1); return; }
 
       const dir = rand() < 0.5 ? -1 : 1;
       const x1 = x + dir;
       if (x1 >= 0 && x1 < w) {
-        const d1 = (y + 1) * w + x1;
-        if (gridId[d1] === 0) { moveCell(i, d1, x, y, x1, y + 1); return; }
-        if (canDisplace(id, gridId[d1])) { swapCells(i, d1, x, y, x1, y + 1); return; }
+        const d1 = below + dir;
+        const id1 = gridId[d1];
+        if (id1 === 0) { moveCell(i, d1, x, y, x1, y + 1); return; }
+        if (canDisplace(id, id1)) { swapCells(i, d1, x, y, x1, y + 1); return; }
       }
       const x2 = x - dir;
       if (x2 >= 0 && x2 < w) {
-        const d2 = (y + 1) * w + x2;
-        if (gridId[d2] === 0) { moveCell(i, d2, x, y, x2, y + 1); return; }
-        if (canDisplace(id, gridId[d2])) { swapCells(i, d2, x, y, x2, y + 1); return; }
+        const d2 = below - dir;
+        const id2 = gridId[d2];
+        if (id2 === 0) { moveCell(i, d2, x, y, x2, y + 1); return; }
+        if (canDisplace(id, id2)) { swapCells(i, d2, x, y, x2, y + 1); return; }
       }
     }
 
+    // -----------------------------------------------------------------------
+    // REAL HYDRODYNAMIC LIQUID ENGINE (Momentum, Splashes, Viscosity,
+    // Hydrostatic Pressure, U-Tube Communicating Vessels, Dam Jets, Erosion!)
+    // -----------------------------------------------------------------------
     function stepLiquid(x, y, i, id) {
       if (zeroG) { stepZeroGDrift(x, y, i, id); return; }
 
-      // REALISTIC WIND INTERACTION WITH LIQUIDS (Waves, Surface Surge & Spray!)
+      // Fade water aeration foam smoothly
+      if (elIsWaterLike[id] && gridLife[i] > 0) {
+        gridLife[i]--;
+      }
+
+      // Non-Newtonian Oobleck hardens momentarily under high stress/impact!
+      if (id === ID.oobleck) {
+        if (gridLife[i] > 0) {
+          gridLife[i]--;
+          wake(x, y);
+          return;
+        }
+        if (gridVy[i] >= 3 || gridVx[i] >= 4 || gridVx[i] <= -4) {
+          gridLife[i] = 14;
+          gridVx[i] = 0;
+          gridVy[i] = 0;
+          wake(x, y);
+          return;
+        }
+      }
+
+      // Effective temperature-dependent viscosity
+      let visc = elVisc[id];
+      if (elTempVisc[id]) {
+        const t = gridTemp[i];
+        if (id === ID.lava || id === ID.molten_glass || id === ID.molten_metal || id === ID.molten_copper) {
+          // Hotter lava flows far more freely; cooler lava thickens!
+          visc = Math.max(0.22, Math.min(0.95, visc - (t - 1050) * 0.00055));
+        } else {
+          // Honey, tar, wax, chocolate, caramel get runny when warm!
+          visc = Math.max(0.12, Math.min(0.95, visc - (t - 25) * 0.0065));
+        }
+      }
+
+      // 1. Discrete Pascal's Law Piezometric Head (H = 4 * (512 - y_surface))
+      // Every connected liquid cell converges cleanly to the highest connected surface level!
+      const aboveId = y > 0 ? gridId[i - w] : 0;
+      const aboveSt = elState[aboveId];
+      const leftId = x > 0 ? gridId[i - 1] : 0;
+      const rightId = x < w - 1 ? gridId[i + 1] : 0;
+      const belowId0 = y < h - 1 ? gridId[i + w] : 0;
+      const ownHead = (512 - y) << 2;
+
+      const aboveH = (y > 0 && aboveSt === STATE.LIQUID) ? gridPress[i - w] : 0;
+      const leftH = (x > 0 && elState[leftId] === STATE.LIQUID) ? gridPress[i - 1] : 0;
+      const rightH = (x < w - 1 && elState[rightId] === STATE.LIQUID) ? gridPress[i + 1] : 0;
+      const belowH = (y < h - 1 && elState[belowId0] === STATE.LIQUID) ? gridPress[i + w] : 0;
+      const maxNbH = Math.max(aboveH, leftH, rightH, belowH);
+
+      const oldH = gridPress[i];
+      let head;
+      // Treat as true open atmospheric surface ONLY if not a 1-2 cell transient shear gap inside a draining pool!
+      const gap1 = (aboveId === 0 && y > 1 && elState[gridId[i - w * 2]] === STATE.LIQUID);
+      const gap2 = (!gap1 && aboveId === 0 && y > 2 && gridId[i - w * 2] === 0 && elState[gridId[i - w * 3]] === STATE.LIQUID);
+      const isTransientGap = gap1 || gap2;
+      if (!isTransientGap && (aboveId === 0 || aboveSt === STATE.GAS || aboveSt === STATE.ENERGY)) {
+        // Open liquid surface is always anchored at atmospheric elevation ownHead!
+        head = ownHead;
+      } else {
+        // Exact vertical hydrostatic transmission from above (0 loss); lateral/upward loses 1/4 cell friction
+        const effAboveH = gap1 ? gridPress[i - w * 2] : (gap2 ? gridPress[i - w * 3] : aboveH);
+        const sideBotMax = Math.max(leftH, rightH, belowH);
+        const propSide = sideBotMax > 1 ? sideBotMax - 1 : ownHead;
+        head = effAboveH > propSide ? effAboveH : propSide;
+        if (ownHead > head) head = ownHead;
+      }
+      gridPress[i] = head;
+      if (head !== oldH) wake(x, y);
+
+      // Fast-path for completely interior submerged liquid (90%+ of deep pools & aquariums!)
+      // Pressure & convection already updated; interior cannot displace identical neighbors!
+      if (aboveId === id && belowId0 === id && leftId === id && rightId === id) {
+        if (gridVx[i] !== 0) gridVx[i] = gridVx[i] > 0 ? gridVx[i] - 1 : gridVx[i] + 1;
+        gridVy[i] = 0;
+        return;
+      }
+
+      // True local hydrostatic pressure depth in pixels (Torricelli head!)
+      const p = Math.max(0, ((head > maxNbH ? head : maxNbH) - ownHead) >> 2);
+      const leftP = leftH > ownHead ? ((leftH - ownHead) >> 2) : 0;
+      const rightP = rightH > ownHead ? ((rightH - ownHead) >> 2) : 0;
+
+      // 2. Wind-Water Coupling (Waves, Rolling Crests & Wind Spray!)
       let windBiasDir = 0;
       if (hasWind) {
         const wf = elWind[id];
@@ -1882,38 +2143,32 @@ window.DorvimEngine = (function () {
           const wx = getWindX(x, y);
           const wy = getWindY(x, y);
           const absWx = wx < 0 ? -wx : wx;
-          const airAbove = y > 0 && gridId[i - w] === 0;
+          const airAbove = y > 0 && aboveId === 0;
           const airBelow = y < h - 1 && gridId[i + w] === 0;
 
           if (absWx > 0.25) windBiasDir = wx > 0 ? 1 : -1;
 
           if (airBelow && (absWx > 0.25 || wy < -0.5)) {
-            // Falling liquid stream bends cleanly with the wind!
             if (rand() < Math.min(0.9, absWx * wf * 0.48)) {
               const nx = x + (wx >= 0 ? 1 : -1);
-              if (inBounds(nx, y) && gridId[y * w + nx] === 0) {
+              if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) {
+                gridVx[i] = Math.max(-6, Math.min(6, gridVx[i] + (wx > 0 ? 1 : -1)));
                 moveCell(i, y * w + nx, x, y, nx, y);
                 return;
               }
             }
           } else if (airAbove && (absWx > 0.35 || wy < -0.5)) {
-            // Surface liquid: rolling waves & airborne spray droplets!
             const pushForce = (absWx + Math.max(0, -wy) * 1.2) * wf;
             if (pushForce > 1.55 && rand() < Math.min(0.28, pushForce * 0.1)) {
-              // Whip droplet into the air!
               const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
               clearCell(x, y);
-              spawnFlyingCell(
-                x, y - 1,
-                wx * wf * 0.55 + (rand() - 0.5) * 0.5,
-                -0.85 - Math.min(2.4, pushForce * 0.38),
-                id, tmp, pal, v, 0, 0
-              );
+              spawnFlyingCell(x, y - 1, wx * wf * 0.55 + (rand() - 0.5) * 0.5, -0.85 - Math.min(2.4, pushForce * 0.38), id, tmp, pal, v, 16, 0);
               return;
             }
-            if (pushForce > 0.38 && rand() < Math.min(0.86, pushForce * 0.42)) {
+            if (pushForce > 0.35 && rand() < Math.min(0.86, pushForce * 0.44)) {
               const wDir = wx >= 0 ? 1 : -1;
-              // Climb up slightly for wave crest or surge downwind!
+              gridVx[i] = Math.max(-6, Math.min(6, wDir * Math.ceil(pushForce * 1.8)));
+              if (elIsWaterLike[id] && pushForce > 0.85) gridLife[i] = 14;
               const nx = x + wDir;
               const ny = (pushForce > 0.85 && y > 0 && rand() < 0.42) ? y - 1 : y;
               if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
@@ -1925,43 +2180,320 @@ window.DorvimEngine = (function () {
         }
       }
 
-      if (y < h - 1) {
-        const below = (y + 1) * w + x;
-        const bId = gridId[below];
-        if (bId === 0) { moveCell(i, below, x, y, x, y + 1); return; }
-        if (canDisplace(id, bId)) { swapCells(i, below, x, y, x, y + 1); return; }
-
-        const dir = windBiasDir !== 0 && rand() < 0.72 ? windBiasDir : (rand() < 0.5 ? -1 : 1);
-        const x1 = x + dir;
-        if (x1 >= 0 && x1 < w) {
-          const d1 = (y + 1) * w + x1;
-          if (gridId[d1] === 0) { moveCell(i, d1, x, y, x1, y + 1); return; }
-          if (canDisplace(id, gridId[d1])) { swapCells(i, d1, x, y, x1, y + 1); return; }
-        }
-        const x2 = x - dir;
-        if (x2 >= 0 && x2 < w) {
-          const d2 = (y + 1) * w + x2;
-          if (gridId[d2] === 0) { moveCell(i, d2, x, y, x2, y + 1); return; }
-          if (canDisplace(id, gridId[d2])) { swapCells(i, d2, x, y, x2, y + 1); return; }
+      // 3. Superfluid Liquid Helium slight wall-creeping!
+      if (id === ID.liquid_helium && y > 0 && aboveId === 0 && rand() < 0.14) {
+        if ((x > 0 && elState[leftId] === STATE.SOLID) || (x < w - 1 && elState[rightId] === STATE.SOLID)) {
+          moveCell(i, i - w, x, y, x, y - 1);
+          return;
         }
       }
 
-      const disp = elDisp[id] || 2;
-      const dir = windBiasDir !== 0 && rand() < 0.78 ? windBiasDir : (rand() < 0.5 ? -1 : 1);
-      for (let step = 1; step <= disp; step++) {
+      // 4. Gravity Falling with Real Acceleration & Impact Splash!
+      if (y < h - 1) {
+        const below = i + w;
+        const bId = gridId[below];
+        if (bId === 0) {
+          let vy = gridVy[i];
+          if (vy < 5) vy++;
+          gridVy[i] = vy;
+          const maxFall = visc > 0.65 ? 1 : (1 + (vy >> 1));
+          let ty = y + 1;
+          for (let s = 2; s <= maxFall && y + s < h; s++) {
+            if (gridId[(y + s) * w + x] === 0) ty = y + s;
+            else break;
+          }
+          // Fast waterfalls aerate into white foam!
+          if (elIsWaterLike[id] && vy >= 3) gridLife[i] = 14;
+          moveCell(i, ty * w + x, x, y, x, ty);
+          return;
+        }
+
+        // Open electrified E-Wall lets liquids pour right through!
+        if (bId === ID.e_wall && gridCharge[below] > 0 && y + 2 < h && gridId[below + w] === 0) {
+          gridVy[i] = Math.min(5, gridVy[i] + 1);
+          moveCell(i, below + w, x, y, x, y + 2);
+          return;
+        }
+
+        // Impact conversion: vertical kinetic energy -> horizontal wave + airborne splash!
+        const impactVy = gridVy[i];
+        if (impactVy >= 2) {
+          gridVy[i] = 0;
+          const splashDir = gridVx[i] !== 0 ? (gridVx[i] > 0 ? 1 : -1) : (rand() < 0.5 ? -1 : 1);
+          const outVx = Math.min(6, impactVy + 1);
+          gridVx[i] = splashDir * outVx;
+          if (elIsWaterLike[id]) {
+            gridLife[i] = Math.min(22, 10 + impactVy * 3);
+            if (elState[bId] === STATE.LIQUID) {
+              gridVx[below] = Math.max(-7, Math.min(7, gridVx[below] + splashDir * 2));
+              if (elIsWaterLike[bId]) gridLife[below] = 18;
+            }
+          }
+          // Airborne splash droplets on high-speed impact!
+          if (impactVy >= 3 && visc < 0.4 && y > 1 && aboveId === 0 && rand() < 0.28) {
+            const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
+            clearCell(x, y);
+            spawnFlyingCell(
+              x, y - 1,
+              splashDir * (0.8 + rand() * 1.6),
+              -1.1 - rand() * (impactVy * 0.45),
+              id, tmp, pal, v, 18, 0
+            );
+            if (Audio.playSplash) Audio.playSplash();
+            return;
+          }
+          if (impactVy >= 3 && Audio.playSplash) Audio.playSplash();
+        } else {
+          gridVy[i] = 0;
+        }
+
+        // Density stratification (heavier liquid sinks beneath lighter liquid!)
+        if (canDisplace(id, bId)) {
+          if (visc < 0.55 || rand() > visc * 0.7) {
+            swapCells(i, below, x, y, x, y + 1);
+            return;
+          }
+        }
+
+        // Diagonal down-slide (preserves & builds downhill river momentum!)
+        if (visc < 0.05 || rand() > visc * 0.72) {
+          const prefDir = gridVx[i] !== 0 ? (gridVx[i] > 0 ? 1 : -1) : (windBiasDir || (rand() < 0.5 ? -1 : 1));
+          const x1 = x + prefDir;
+          if (x1 >= 0 && x1 < w) {
+            const d1 = below + prefDir;
+            const id1 = gridId[d1];
+            if (id1 === 0) {
+              gridVx[i] = Math.max(-6, Math.min(6, prefDir * Math.max(2, Math.abs(gridVx[i]))));
+              moveCell(i, d1, x, y, x1, y + 1);
+              return;
+            }
+            if (canDisplace(id, id1)) { swapCells(i, d1, x, y, x1, y + 1); return; }
+          }
+          const x2 = x - prefDir;
+          if (x2 >= 0 && x2 < w) {
+            const d2 = below - prefDir;
+            const id2 = gridId[d2];
+            if (id2 === 0) {
+              gridVx[i] = -prefDir * 2;
+              moveCell(i, d2, x, y, x2, y + 1);
+              return;
+            }
+            if (canDisplace(id, id2)) { swapCells(i, d2, x, y, x2, y + 1); return; }
+          }
+        }
+      } else {
+        gridVy[i] = 0;
+      }
+
+      // 5. Hydrostatic Pressure: Exact Communicating Vessels (U-Tube/Siphon) & Torricelli Dam Jets!
+      if (visc < 0.55) {
+        // U-Tube Communicating Vessels: exact zero-GC BFS through connected pressurized liquid
+        // Bounded per-tick siphonBudget guarantees <0.2ms worst-case cost even in full oceans!
+        if (siphonBudget > 0 && y > 0 && aboveId === 0 && maxNbH > ownHead + 10 && rand() < 0.65) {
+          siphonBudget--;
+          siphonStamp++;
+          if (siphonStamp > 65000) { siphonVis.fill(0); siphonStamp = 1; }
+          let qHead = 0, qTail = 0;
+          siphonQx[qTail] = x; siphonQy[qTail] = y; qTail++;
+          siphonVis[i] = siphonStamp;
+          const minTargetH = ownHead + 6;
+          let foundSrc = -1;
+
+          while (qHead < qTail && foundSrc === -1) {
+            const cx = siphonQx[qHead], cy = siphonQy[qHead];
+            qHead++;
+            for (let k = 0; k < 4; k++) {
+              const nx = cx + DX4[k], ny = cy + DY4[k];
+              if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+              const ni = ny * w + nx;
+              if (siphonVis[ni] === siphonStamp) continue;
+              if (elState[gridId[ni]] !== STATE.LIQUID) continue;
+              if (gridPress[ni] < minTargetH) continue;
+              siphonVis[ni] = siphonStamp;
+              if (ny < y - 1 && (ny === 0 || gridId[ni - w] === 0)) {
+                foundSrc = ni;
+                break;
+              }
+              if (qTail < SIPHON_MAX) {
+                siphonQx[qTail] = nx; siphonQy[qTail] = ny; qTail++;
+              }
+            }
+          }
+
+          if (foundSrc !== -1) {
+            const srcX = foundSrc % w, srcY = (foundSrc / w) | 0;
+            moveCell(foundSrc, i - w, srcX, srcY, x, y - 1);
+            gridPress[i - w] = ownHead + 4;
+            if (elIsWaterLike[id]) gridLife[i - w] = 8;
+            wake(x, y);
+            wake(srcX, srcY);
+            if (srcY + 1 < h) wake(srcX, srcY + 1);
+            return;
+          }
+        }
+
+        // Torricelli's Law Pressurized Horizontal Dam Jet into open air!
+        // Requires pressurized liquid behind pushing out into genuine open air (prevents same-tick domino chains!)
+        if (p >= 6) {
+          if (x < w - 3 && x > 0 && elState[leftId] === STATE.LIQUID &&
+              rightId === 0 && gridUpdated[i + 1] !== stepStamp &&
+              gridId[i + 2] === 0 && gridId[i + 3] === 0 &&
+              (y === 0 || y === h - 1 || elState[gridId[i + 2 - w]] !== STATE.LIQUID || elState[gridId[i + 2 + w]] !== STATE.LIQUID)) {
+            const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
+            const jetVx = Math.min(5.6, 1.1 + Math.sqrt(p) * 0.56);
+            clearCell(x, y);
+            gridUpdated[i] = stepStamp;
+            spawnFlyingCell(x + 1, y, jetVx, -0.1 + (rand() - 0.5) * 0.18, id, tmp, pal, v, 16, 0);
+            return;
+          }
+          if (x > 2 && x < w - 1 && elState[rightId] === STATE.LIQUID &&
+              leftId === 0 && gridUpdated[i - 1] !== stepStamp &&
+              gridId[i - 2] === 0 && gridId[i - 3] === 0 &&
+              (y === 0 || y === h - 1 || elState[gridId[i - 2 - w]] !== STATE.LIQUID || elState[gridId[i - 2 + w]] !== STATE.LIQUID)) {
+            const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
+            const jetVx = -Math.min(5.6, 1.1 + Math.sqrt(p) * 0.56);
+            clearCell(x, y);
+            gridUpdated[i] = stepStamp;
+            spawnFlyingCell(x - 1, y, jetVx, -0.1 + (rand() - 0.5) * 0.18, id, tmp, pal, v, 16, 0);
+            return;
+          }
+        }
+      }
+
+      // 6. Viscous drag gate for thick fluids (honey, tar, lava, caramel)
+      if (visc > 0.15 && rand() < visc * 0.88) {
+        if (gridVx[i] !== 0) {
+          gridVx[i] = gridVx[i] > 0 ? gridVx[i] - 1 : gridVx[i] + 1;
+          wake(x, y);
+        }
+        return;
+      }
+
+      // 7. Surface Tension Cohesion (Mercury beads pull into tight shiny droplets!)
+      const stn = elSurfTen[id];
+      if (stn > 0.5 && aboveId === 0) {
+        const hasL = x > 0 && leftId === id;
+        const hasR = x < w - 1 && rightId === id;
+        if (!hasL && !hasR) {
+          // Look 2..3 cells left/right to coalesce with nearby droplet
+          for (let d = 2; d <= 3; d++) {
+            if (x + d < w && gridId[i + d] === id && gridId[i + 1] === 0) {
+              moveCell(i, i + 1, x, y, x + 1, y);
+              return;
+            }
+            if (x - d >= 0 && gridId[i - d] === id && gridId[i - 1] === 0) {
+              moveCell(i, i - 1, x, y, x - 1, y);
+              return;
+            }
+          }
+        }
+      }
+
+      // 8. Momentum-Driven Horizontal Flow, Wave Sloshing & Current Entrainment!
+      let vx = gridVx[i];
+      // Entrain horizontal flow from neighbors so pools slosh as cohesive waves!
+      if (vx === 0) {
+        if (leftId === id && gridVx[i - 1] > 1) vx = gridVx[i - 1] - 1;
+        else if (rightId === id && gridVx[i + 1] < -1) vx = gridVx[i + 1] + 1;
+      }
+
+      // Pressure gradient nudges flow from higher pressure to lower pressure!
+      let dir;
+      if (vx > 0) dir = 1;
+      else if (vx < 0) dir = -1;
+      else if (windBiasDir !== 0 && rand() < 0.8) dir = windBiasDir;
+      else if (leftP > rightP + 1) dir = 1;
+      else if (rightP > leftP + 1) dir = -1;
+      else dir = rand() < 0.5 ? -1 : 1;
+
+      const absVx = vx < 0 ? -vx : vx;
+      const baseDisp = elDisp[id] || 2;
+      const reach = Math.min(9, baseDisp + (absVx >> 1) + (p > 10 ? 2 : 0));
+
+      for (let step = 1; step <= reach; step++) {
         const nx = x + dir * step;
-        if (nx < 0 || nx >= w) break;
+        if (nx < 0 || nx >= w) {
+          // Bounce wave off canvas edge!
+          if (absVx >= 2) {
+            gridVx[i] = -Math.ceil(vx * 0.65);
+            wake(x, y);
+          }
+          break;
+        }
         const ni = y * w + nx;
         const nid = gridId[ni];
-        if (nid === 0) { moveCell(i, ni, x, y, nx, y); return; }
-        if (canDisplace(id, nid)) { swapCells(i, ni, x, y, nx, y); return; }
-        if (nid !== id) break;
+
+        if (nid === 0) {
+          // Maintain momentum as liquid glides across floors!
+          let nextVx = vx;
+          if (nextVx === 0) nextVx = dir * (p > 8 ? 3 : 1);
+          else if (rand() < 0.22 + visc * 0.5) nextVx = nextVx > 0 ? nextVx - 1 : nextVx + 1;
+          gridVx[i] = nextVx;
+          if (elIsWaterLike[id] && absVx >= 3) gridLife[i] = Math.max(gridLife[i], 10);
+          moveCell(i, ni, x, y, nx, y);
+
+          // Hydraulic Erosion: fast rushing water erodes loose sand & dirt beneath it!
+          if (absVx >= 2 && y < h - 1 && rand() < 0.018) {
+            const bedI = (y + 1) * w + nx;
+            const bedId = gridId[bedI];
+            if ((bedId === ID.sand || bedId === ID.wet_sand || bedId === ID.dirt || bedId === ID.mud) &&
+                nx + dir >= 0 && nx + dir < w && gridId[ni + dir] === 0) {
+              moveCell(bedI, ni + dir, nx, y + 1, nx + dir, y);
+            }
+          }
+          return;
+        }
+
+        if (canDisplace(id, nid)) {
+          swapCells(i, ni, x, y, nx, y);
+          return;
+        }
+
+        if (nid !== id) {
+          // Open electrified E-Wall lets water burst horizontally right through!
+          if (nid === ID.e_wall && gridCharge[ni] > 0) {
+            const beyondX = nx + dir;
+            if (beyondX >= 0 && beyondX < w && gridId[y * w + beyondX] === 0) {
+              gridVx[i] = dir * Math.max(3, absVx);
+              moveCell(i, y * w + beyondX, x, y, beyondX, y);
+              return;
+            }
+          }
+          // Wave hitting a solid wall: surge UP the wall & reflect back (true sloshing!!)!
+          if (step === 1 && absVx >= 2 && elState[nid] === STATE.SOLID) {
+            if (y > 0 && aboveId === 0 && absVx >= 3 && rand() < 0.48) {
+              gridVx[i] = -Math.ceil(vx * 0.65);
+              if (elIsWaterLike[id]) gridLife[i] = 16;
+              moveCell(i, i - w, x, y, x, y - 1);
+              return;
+            }
+            gridVx[i] = -Math.ceil(vx * 0.6);
+            wake(x, y);
+          }
+          break;
+        }
       }
+
+      // Fallback opposite-side equalization (prevents stagnant ridges)
       const ox = x - dir;
       if (ox >= 0 && ox < w) {
         const oi = y * w + ox;
-        if (gridId[oi] === 0) { moveCell(i, oi, x, y, ox, y); return; }
-        if (canDisplace(id, gridId[oi])) { swapCells(i, oi, x, y, ox, y); return; }
+        const oid = gridId[oi];
+        if (oid === 0) {
+          gridVx[i] = -dir;
+          moveCell(i, oi, x, y, ox, y);
+          return;
+        }
+        if (canDisplace(id, oid)) {
+          swapCells(i, oi, x, y, ox, y);
+          return;
+        }
+      }
+
+      // Gently damp trapped velocity so calm pools settle cleanly to sleep!
+      if (vx !== 0) {
+        gridVx[i] = vx > 0 ? vx - 1 : vx + 1;
+        wake(x, y);
       }
     }
 
@@ -1970,8 +2502,7 @@ window.DorvimEngine = (function () {
       const wx = getWindX(x, y);
       const wy = getWindY(x, y);
       const dens = elDensity[id];
-      let dx = 0;
-      let dy = 0;
+      let dx = 0, dy = 0;
 
       if ((wx > 0.15 || wx < -0.15) && rand() < Math.min(0.92, Math.abs(wx) * wf * 0.45)) {
         dx = wx > 0 ? 1 : -1;
@@ -1983,40 +2514,28 @@ window.DorvimEngine = (function () {
 
       if ((wy > 0.25 || wy < -0.25) && rand() < Math.min(0.85, Math.abs(wy) * wf * 0.4)) {
         dy = wy > 0 ? 1 : -1;
-      } else if (!zeroG && dens > 0.2) {
-        // Heavy sinking gases (CO2, Chlorine)!
+      } else if (!zeroG && dens > 0.14) {
         dy = rand() < 0.62 ? 1 : 0;
       } else if (!zeroG && dens < -0.15) {
         dy = rand() < (dens < -0.6 ? 0.82 : 0.62) ? -1 : 0;
       } else {
         const r = rand();
-        if (r < 0.08) dy = -1;
-        else if (r > 0.92) dy = 1;
+        if (r < 0.1) dy = -1;
+        else if (r > 0.9) dy = 1;
       }
 
-      const nx = x + dx;
-      const ny = y + dy;
-      if (inBounds(nx, ny)) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
         const ni = ny * w + nx;
-        if (gridId[ni] === 0) {
-          moveCell(i, ni, x, y, nx, ny);
-        } else if (elState[gridId[ni]] === STATE.GAS && elDensity[gridId[ni]] > dens && rand() < 0.3) {
-          swapCells(i, ni, x, y, nx, ny);
-        }
+        const nid = gridId[ni];
+        if (nid === 0) moveCell(i, ni, x, y, nx, ny);
+        else if (elState[nid] === STATE.GAS && elDensity[nid] > dens && rand() < 0.3) swapCells(i, ni, x, y, nx, ny);
+        else if (ny < y && elState[nid] === STATE.LIQUID && rand() < 0.72) swapCells(i, ni, x, y, nx, ny);
       }
-    }
-
-    function hasNeighbor(x, y, targetId) {
-      if (x > 0 && gridId[y * w + x - 1] === targetId) return true;
-      if (x < w - 1 && gridId[y * w + x + 1] === targetId) return true;
-      if (y > 0 && gridId[(y - 1) * w + x] === targetId) return true;
-      if (y < h - 1 && gridId[(y + 1) * w + x] === targetId) return true;
-      return false;
     }
 
     // -----------------------------------------------------------------------
-    // Sparse Environmental Weathering & Oxidation Pass (Every 8 ticks!)
-    // Zero cost on empty/non-weatherable chunks — realistic patina & curing!
+    // Sparse Weathering Pass (Every 8 ticks — Copper Patina, Rust, Concrete!)
     // -----------------------------------------------------------------------
     function stepWeathering() {
       for (let cy = 0; cy < ch; cy++) {
@@ -2025,7 +2544,7 @@ window.DorvimEngine = (function () {
         const yMax = Math.min(h - 1, yMin + CHUNK_SIZE - 1);
         for (let cx = 0; cx < cw; cx++) {
           if (!chunkWeather[cRow + cx]) continue;
-          let stillHasWeatherable = false;
+          let stillHas = false;
           const xMin = cx * CHUNK_SIZE;
           const xMax = Math.min(w - 1, xMin + CHUNK_SIZE - 1);
 
@@ -2035,14 +2554,13 @@ window.DorvimEngine = (function () {
               const i = row + x;
               const id = gridId[i];
               if (!elWeatherable[id]) continue;
-              stillHasWeatherable = true;
+              stillHas = true;
 
-              // --- COPPER OXIDATION (Real atmospheric patina / verdigris!) ---
               if (id === ID.copper) {
                 let exposure = 0;
                 for (let k = 0; k < 4; k++) {
-                  const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-                  if (!inBounds(nx, ny)) continue;
+                  const nx = x + DX4[k], ny = y + DY4[k];
+                  if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                   const nid = gridId[ny * w + nx];
                   if (nid === 0) exposure += 1;
                   else if (nid === ID.water || nid === ID.mist || nid === ID.steam || nid === ID.rain_cloud) exposure += 4;
@@ -2050,28 +2568,18 @@ window.DorvimEngine = (function () {
                   else if (nid === ID.oxidized_copper) exposure += 0.35;
                 }
                 if (exposure > 0.5) {
-                  // Smooth aging: ~35-50s in dry open air, ~8s in water, ~3s in salt/chlorine!
-                  const inc = exposure >= 8 ? (5 + randInt(5))
-                    : (exposure >= 3.5 ? (2 + randInt(3))
-                    : (rand() < 0.72 ? 1 : 0));
+                  const inc = exposure >= 8 ? (5 + randInt(5)) : (exposure >= 3.5 ? (2 + randInt(3)) : (rand() < 0.72 ? 1 : 0));
                   if (inc > 0) {
                     const nextL = gridLife[i] + inc;
-                    if (nextL >= 255) {
-                      setCell(x, y, ID.oxidized_copper);
-                    } else {
-                      gridLife[i] = nextL;
-                    }
+                    if (nextL >= 255) transformCell(i, ID.oxidized_copper, false);
+                    else { gridLife[i] = nextL; chunkVisDirty[cRow + cx] = 1; }
                   }
                 }
-                continue;
-              }
-
-              // --- IRON RUSTING (Moisture, Salt Water & Long-Term Open Air) ---
-              if (id === ID.iron) {
+              } else if (id === ID.iron) {
                 let exposure = 0;
                 for (let k = 0; k < 4; k++) {
-                  const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-                  if (!inBounds(nx, ny)) continue;
+                  const nx = x + DX4[k], ny = y + DY4[k];
+                  if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                   const nid = gridId[ny * w + nx];
                   if (nid === 0) exposure += 0.25;
                   else if (nid === ID.water || nid === ID.mist || nid === ID.steam) exposure += 4;
@@ -2079,2270 +2587,282 @@ window.DorvimEngine = (function () {
                   else if (nid === ID.rust) exposure += 0.5;
                 }
                 if (exposure > 0.2) {
-                  const inc = exposure >= 8 ? (6 + randInt(5))
-                    : (exposure >= 3 ? (2 + randInt(3))
-                    : (rand() < 0.18 ? 1 : 0));
+                  const inc = exposure >= 8 ? (6 + randInt(5)) : (exposure >= 3 ? (2 + randInt(3)) : (rand() < 0.18 ? 1 : 0));
                   if (inc > 0) {
                     const nextL = gridLife[i] + inc;
-                    if (nextL >= 255) {
-                      setCell(x, y, ID.rust);
-                    } else {
-                      gridLife[i] = nextL;
-                    }
+                    if (nextL >= 255) transformCell(i, ID.rust, false);
+                    else { gridLife[i] = nextL; chunkVisDirty[cRow + cx] = 1; }
                   }
                 }
-                continue;
-              }
-
-              // --- WET CONCRETE CURING -> SOLID CONCRETE ---
-              if (id === ID.wet_concrete) {
+              } else if (id === ID.wet_concrete) {
                 const nextL = gridLife[i] + (5 + randInt(4));
-                if (nextL >= 255) setCell(x, y, ID.concrete);
+                if (nextL >= 255) transformCell(i, ID.concrete, false);
                 else gridLife[i] = nextL;
-                continue;
-              }
-
-              // --- GLUE HARDENING IN AIR ---
-              if (id === ID.glue) {
+              } else if (id === ID.glue) {
                 if (hasNeighbor(x, y, 0)) {
                   const nextL = gridLife[i] + (4 + randInt(4));
-                  if (nextL >= 255) setCell(x, y, ID.plastic);
+                  if (nextL >= 255) transformCell(i, ID.plastic, false);
                   else gridLife[i] = nextL;
                 }
-                continue;
-              }
-
-              // --- DAMP WOOD MOSSING / MOLDING ---
-              if (id === ID.wood && rand() < 0.015) {
-                if (hasNeighbor(x, y, ID.water) && y > 0 && gridId[(y - 1) * w + x] === 0 && rand() < 0.08) {
+              } else if (id === ID.wood && rand() < 0.015) {
+                if (hasNeighbor(x, y, ID.water) && y > 0 && gridId[i - w] === 0 && rand() < 0.08) {
                   setCell(x, y - 1, ID.moss);
                 }
               }
             }
           }
-          if (!stillHasWeatherable) chunkWeather[cRow + cx] = 0;
+          if (!stillHas) chunkWeather[cRow + cx] = 0;
         }
       }
     }
 
     // -----------------------------------------------------------------------
-    // Special Element, Nuclear & Creature Behaviors
+    // Sparse Slow-Ecology Pass (Every 8 ticks — MASSIVE CPU savings on forests!)
     // -----------------------------------------------------------------------
-    function stepSpecial(x, y, i, id) {
-      // --- FIRE / BLUE FIRE / COLD FIRE ---
-      if (id === ID.fire || id === ID.blue_fire || id === ID.cold_fire) {
-        const isCold = id === ID.cold_fire;
-        const isBlue = id === ID.blue_fire;
-        if (gridLife[i] <= 1) {
-          if (!isCold && rand() < (isBlue ? 0.12 : 0.28)) setCell(x, y, ID.smoke);
-          else if (isCold && rand() < 0.22) setCell(x, y, ID.mist);
-          else clearCell(x, y);
-          return true;
-        }
-        gridLife[i]--;
-        gridTemp[i] = isCold ? Math.min(gridTemp[i], -125) : Math.max(gridTemp[i], isBlue ? 1050 : 540);
-        if (!isCold && rand() < 0.006) Audio.playCrackle();
+    function stepSlowEcology() {
+      for (let cy = 0; cy < ch; cy++) {
+        const cRow = cy * cw;
+        const yMin = cy * CHUNK_SIZE;
+        const yMax = Math.min(h - 1, yMin + CHUNK_SIZE - 1);
+        for (let cx = 0; cx < cw; cx++) {
+          if (!chunkEco[cRow + cx]) continue;
+          let stillHas = false;
+          const xMin = cx * CHUNK_SIZE;
+          const xMax = Math.min(w - 1, xMin + CHUNK_SIZE - 1);
 
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid === 0) continue;
+          for (let y = yMin; y <= yMax; y++) {
+            const row = y * w;
+            for (let x = xMin; x <= xMax; x++) {
+              const i = row + x;
+              const id = gridId[i];
+              if (!elSlowEco[id]) continue;
+              stillHas = true;
 
-          if (isCold) {
-            gridTemp[ni] -= 32;
-            wake(nx, ny);
-            if (nid === ID.fire || nid === ID.blue_fire) { clearCell(nx, ny); clearCell(x, y); return true; }
-            continue;
-          }
-
-          gridTemp[ni] += isBlue ? 48 : 22;
-          wake(nx, ny);
-
-          if (nid === ID.liquid_oxygen) {
-            clearCell(nx, ny);
-            explode(nx, ny, 7, { heat: 1600, color: [132, 208, 255] });
-            return true;
-          }
-          if (nid === ID.hydrogen) {
-            explode(nx, ny, 10, { heat: 1350, color: [152, 208, 255] });
-            return true;
-          }
-          if (nid === ID.gasoline) {
-            explode(nx, ny, 7, { heat: 1100, color: [255, 178, 72] });
-            return true;
-          }
-          if (nid === ID.thermite) {
-            gridTemp[ni] = 2400;
-            continue;
-          }
-
-          const flam = elFlammable[nid];
-          if (flam > 0 && rand() < flam * (isBlue ? 0.22 : 0.14)) {
-            if (nid === ID.tnt) { explode(nx, ny, 15); return true; }
-            if (nid === ID.bomb) { explode(nx, ny, 11); return true; }
-            if (nid === ID.cluster_bomb) { detonateCluster(nx, ny); return true; }
-            if (nid === ID.thermobaric) { detonateThermobaric(nx, ny); return true; }
-            if (nid === ID.nuke) { detonateNuke(nx, ny); return true; }
-            if (nid === ID.nitro) { explode(nx, ny, 16, { heat: 1200 }); return true; }
-            if (nid === ID.gunpowder) { explode(nx, ny, 5, { heat: 700 }); return true; }
-            if (nid === ID.methane) { explode(nx, ny, 8, { heat: 850 }); return true; }
-            if (nid === ID.firework) { gridMeta[ni] = 1; gridTemp[ni] = 300; continue; }
-            setCell(nx, ny, elBurnIntoId[nid] || id);
-            gridTemp[ni] = isBlue ? 950 : 480;
-          }
-        }
-
-        const wx = getWindX(x, y);
-        const dx = (wx > 0.2 || wx < -0.2) && rand() < Math.min(0.88, Math.abs(wx) * 0.45)
-          ? (wx > 0 ? 1 : -1) : (randInt(3) - 1);
-        const ny = y - 1;
-        const nx = x + dx;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-        } else if (inBounds(nx, y) && gridId[y * w + nx] === 0) {
-          moveCell(i, y * w + nx, x, y, nx, y);
-        }
-        return true;
-      }
-
-      // --- TORCH ---
-      if (id === ID.torch) {
-        gridTemp[i] = 195;
-        if (y > 0 && gridId[(y - 1) * w + x] === 0 && rand() < 0.30) {
-          setCell(x, y - 1, ID.fire);
-          gridLife[(y - 1) * w + x] = 8 + randInt(9);
-          gridTemp[(y - 1) * w + x] = 320;
-        }
-        return true;
-      }
-
-      // --- EMBER ---
-      if (id === ID.ember) {
-        gridTemp[i] = Math.max(gridTemp[i], 380);
-        if (gridLife[i] <= 1) {
-          setCell(x, y, rand() < 0.65 ? ID.ash : ID.charcoal);
-          return true;
-        }
-        gridLife[i]--;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid === ID.fuse && rand() < 0.35) {
-            setCell(nx, ny, ID.ember);
-            gridLife[ni] = 18;
-          } else if (nid === ID.tnt) { explode(nx, ny, 15); return true; }
-          else if (nid === ID.bomb) { explode(nx, ny, 11); return true; }
-          else if (nid === ID.nitro) { explode(nx, ny, 16); return true; }
-          else if (nid === ID.gunpowder && rand() < 0.45) { explode(nx, ny, 5, { heat: 720 }); return true; }
-          else if (nid === ID.methane && rand() < 0.5) { explode(nx, ny, 8, { heat: 850 }); return true; }
-          else if (nid === ID.hydrogen && rand() < 0.6) { explode(nx, ny, 10, { color: [152, 208, 255] }); return true; }
-        }
-        if (rand() < 0.09 && y > 0 && gridId[(y - 1) * w + x] === 0) {
-          setCell(x, y - 1, ID.fire);
-          gridLife[(y - 1) * w + x] = 10 + randInt(12);
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- THERMITE (2600°C white-hot metal-melting reaction!) ---
-      if (id === ID.thermite) {
-        if (gridTemp[i] >= 420 || gridCharge[i] > 0) {
-          gridTemp[i] = 2500;
-          for (let k = 0; k < 4; k++) {
-            const nx = x + CARD4_DOWN[k][0], ny = y + CARD4_DOWN[k][1];
-            if (!inBounds(nx, ny)) continue;
-            const ni = ny * w + nx;
-            const nid = gridId[ni];
-            if (nid !== 0 && elBlastResist[nid] < 0.99) {
-              gridTemp[ni] += 420;
-              wake(nx, ny);
-              if ((nid === ID.iron || nid === ID.steel || nid === ID.copper || nid === ID.rock || nid === ID.concrete) && rand() < 0.22) {
-                setCell(nx, ny, ID.molten_metal);
-                gridTemp[ni] = 2200;
+              if (id === ID.grass) {
+                if (rand() < 0.02) {
+                  const sx = x + (rand() < 0.5 ? -1 : 1);
+                  const sy = y + randInt(3) - 1;
+                  if (sx >= 0 && sx < w && sy >= 0 && sy < h - 1 && gridId[sy * w + sx] === 0) {
+                    const under = gridId[(sy + 1) * w + sx];
+                    if (under === ID.dirt || under === ID.mud) setCell(sx, sy, rand() < 0.14 ? ID.flower : ID.grass);
+                  }
+                }
+              } else if (id === ID.flower) {
+                if (hasWind) {
+                  const wx = getWindX(x, y);
+                  if ((wx > 0.65 || wx < -0.65) && y > 0 && gridId[i - w] === 0 && rand() < 0.14) {
+                    setCell(x, y - 1, rand() < 0.5 ? ID.petal : ID.pollen);
+                  }
+                }
+              } else if (id === ID.sunflower) {
+                if (gridLife[i] > 1 && y > 1 && gridId[i - w] === 0 && rand() < 0.18) {
+                  setCell(x, y - 1, ID.sunflower, gridLife[i] - 1);
+                  gridLife[i] = 0;
+                  gridPal[i] = 2; // green-brown stalk
+                } else if (gridLife[i] === 1 && y > 2) {
+                  // Crown bloom!
+                  for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                      const bx = x + dx, by = y + dy;
+                      if (inBounds(bx, by) && gridId[by * w + bx] === 0) {
+                        setCell(bx, by, ID.sunflower, 0);
+                        gridPal[by * w + bx] = (dx === 0 && dy === 0) ? 2 : (rand() < 0.5 ? 0 : 1);
+                      }
+                    }
+                  }
+                  gridLife[i] = 0;
+                } else if (y < h - 1 && gridId[i + w] === 0 && rand() < 0.008) {
+                  setCell(x, y + 1, ID.seed);
+                }
+              } else if (id === ID.wheat) {
+                if (gridLife[i] > 1 && y > 1 && gridId[i - w] === 0 && rand() < 0.14) {
+                  const under = y < h - 1 ? gridId[i + w] : 0;
+                  if (under === ID.dirt || under === ID.mud || under === ID.grass || under === ID.wheat) {
+                    setCell(x, y - 1, ID.wheat, gridLife[i] - 1);
+                    gridLife[i] = 1;
+                  }
+                }
+              } else if (id === ID.leaf) {
+                if (hasWind) {
+                  const wx = getWindX(x, y);
+                  if ((wx > 1.6 || wx < -1.6) && y < h - 1 && gridId[i + w] === 0 && rand() < 0.09) {
+                    setCell(x, y + 1, ID.petal);
+                  }
+                }
+                if (y < h - 1 && gridId[i + w] === 0 && rand() < 0.0014) setCell(x, y + 1, ID.berry);
+              } else if (id === ID.moss) {
+                if (rand() < 0.025) {
+                  const k = randInt(4);
+                  const nx = x + DX4[k], ny = y + DY4[k];
+                  if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) {
+                    for (let j = 0; j < 4; j++) {
+                      const ax = nx + DX4[j], ay = ny + DY4[j];
+                      if (ax >= 0 && ax < w && ay >= 0 && ay < h) {
+                        const aid = gridId[ay * w + ax];
+                        if (aid === ID.rock || aid === ID.wood || aid === ID.brick || aid === ID.mud) {
+                          setCell(nx, ny, ID.moss); break;
+                        }
+                      }
+                    }
+                  }
+                }
+              } else if (id === ID.vine) {
+                if (rand() < 0.04 && y < h - 2 && gridId[i + w] === 0) setCell(x, y + 1, ID.vine);
+              } else if (id === ID.bamboo) {
+                if (gridLife[i] > 1 && rand() < 0.22 && y > 1 && gridId[i - w] === 0) {
+                  const under = y < h - 1 ? gridId[i + w] : 0;
+                  if (under === ID.dirt || under === ID.mud || under === ID.grass || under === ID.bamboo) {
+                    setCell(x, y - 1, ID.bamboo, gridLife[i] - 1);
+                    gridLife[i] = 1;
+                    if (rand() < 0.22 && x > 0 && gridId[i - 1] === 0) setCell(x - 1, y, ID.leaf);
+                    if (rand() < 0.22 && x < w - 1 && gridId[i + 1] === 0) setCell(x + 1, y, ID.leaf);
+                  }
+                }
+              } else if (id === ID.cactus) {
+                if (gridLife[i] > 1 && rand() < 0.05 && y > 1 && gridId[i - w] === 0) {
+                  const under = y < h - 1 ? gridId[i + w] : 0;
+                  if (under === ID.sand || under === ID.wet_sand || under === ID.cactus) {
+                    setCell(x, y - 1, ID.cactus, gridLife[i] - 1);
+                    gridLife[i] = 1;
+                  }
+                } else if (gridLife[i] === 1 && y > 1 && gridId[i - w] === 0 && rand() < 0.015) {
+                  setCell(x, y - 1, ID.flower);
+                  gridLife[i] = 0;
+                }
+              } else if (id === ID.mushroom) {
+                if (rand() < 0.016 && y > 0 && gridId[i - w] === 0) setCell(x, y - 1, ID.spore);
+              } else if (id === ID.mold) {
+                if (rand() < 0.1) {
+                  const k = randInt(4);
+                  const nx = x + DX4[k], ny = y + DY4[k];
+                  if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                    const nid = gridId[ny * w + nx];
+                    if (nid === ID.bread || nid === ID.cake || nid === ID.cheese || nid === ID.wood || nid === ID.paper || nid === ID.cloth) {
+                      setCell(nx, ny, ID.mold);
+                    }
+                  }
+                }
+              } else if (id === ID.algae) {
+                if (rand() < 0.03) {
+                  const k = randInt(3);
+                  const nx = x + DX4[k], ny = y + DY4[k];
+                  if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === ID.water) setCell(nx, ny, ID.algae);
+                }
+              } else if (id === ID.kelp) {
+                if (gridLife[i] > 1 && rand() < 0.09 && y > 2) {
+                  const above = gridId[i - w];
+                  if (above === ID.water || above === ID.salt_water) {
+                    const dx = rand() < 0.25 ? (rand() < 0.5 ? -1 : 1) : 0;
+                    const nx = Math.max(0, Math.min(w - 1, x + dx));
+                    const aid = gridId[(y - 1) * w + nx];
+                    if (aid === ID.water || aid === ID.salt_water) {
+                      setCell(nx, y - 1, ID.kelp, gridLife[i] - 1);
+                      gridLife[i] = 1;
+                    }
+                  }
+                }
+              } else if (id === ID.coral) {
+                if (gridLife[i] > 1 && rand() < 0.06) {
+                  const k = randInt(5);
+                  const nx = x + DX_CRYS[k], ny = y + DY_CRYS[k];
+                  if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                    const nid = gridId[ny * w + nx];
+                    if (nid === ID.salt_water || nid === ID.water) {
+                      setCell(nx, ny, ID.coral, gridLife[i] - 1);
+                      gridPal[ny * w + nx] = gridPal[i];
+                      gridLife[i]--;
+                    }
+                  }
+                }
+              } else if (id === ID.crystal) {
+                if (gridLife[i] > 1 && rand() < 0.09) {
+                  const boosted = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.sunlight) || hasNeighbor(x, y, ID.fairy_dust);
+                  if (boosted || rand() < 0.16) {
+                    const k = randInt(5);
+                    const nx = x + DX_CRYS[k], ny = y + DY_CRYS[k];
+                    if (nx >= 0 && nx < w && ny >= 0 && ny < h && (gridId[ny * w + nx] === 0 || gridId[ny * w + nx] === ID.water)) {
+                      setCell(nx, ny, ID.crystal, gridLife[i] - 1);
+                      gridPal[ny * w + nx] = gridPal[i];
+                      gridLife[i]--;
+                    }
+                  }
+                }
+              } else if (id === ID.honeycomb) {
+                if (gridTemp[i] > 30 && y < h - 1 && gridId[i + w] === 0 && rand() < 0.1) setCell(x, y + 1, ID.honey);
+              } else if (id === ID.gasoline) {
+                if (y > 0 && gridId[i - w] === 0 && rand() < 0.03) setCell(x, y - 1, ID.methane);
+              } else if (id === ID.soda) {
+                if (y > 0 && gridId[i - w] === 0 && rand() < 0.08) setCell(x, y - 1, ID.bubble);
+              } else if (id === ID.foam) {
+                if (gridLife[i] <= 8) clearCell(x, y);
+                else gridLife[i] -= 8;
+              } else if (id === ID.wine) {
+                // Wine exposed to open air ages into Vinegar!
+                if (hasNeighbor(x, y, 0) && rand() < 0.008) transformCell(i, ID.vinegar, true);
+              } else if (id === ID.yeast) {
+                if (rand() < 0.22) {
+                  const k = randInt(4);
+                  const nx = x + DX4[k], ny = y + DY4[k];
+                  if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                    const nid = gridId[ny * w + nx];
+                    if (nid === ID.dough && y > 0 && gridId[i - w] === 0) {
+                      setCell(x, y - 1, ID.dough);
+                      if (rand() < 0.4) transformCell(i, ID.co2, false);
+                    } else if (nid === ID.sugar && hasNeighbor(x, y, ID.water)) {
+                      transformCell(ny * w + nx, ID.alcohol, false);
+                      transformCell(i, ID.co2, false);
+                    }
+                  }
+                }
+              } else if (id === ID.quicksand) {
+                if (y > 0) {
+                  const aboveI = i - w;
+                  const aid = gridId[aboveI];
+                  if (aid !== 0 && aid !== ID.quicksand && aid !== ID.human_head &&
+                      (elState[aid] === STATE.CREATURE || (elState[aid] === STATE.POWDER && elDensity[aid] > 1.2)) && rand() < 0.45) {
+                    swapCells(i, aboveI, x, y, x, y - 1);
+                  }
+                }
+              } else if (id === ID.soap) {
+                if (hasWind) {
+                  const wx = getWindX(x, y), wy = getWindY(x, y);
+                  if ((wx * wx + wy * wy) > 0.42 && y > 0 && gridId[i - w] === 0 && rand() < 0.35) setCell(x, y - 1, ID.bubble);
+                }
               }
             }
           }
-          if (rand() < 0.35) spawnFxParticle(x, y, (rand() - 0.5) * 2.2, -1.6 - rand() * 1.4, 255, 236, 178, 12, 2.5);
-          if (rand() < 0.14) { setCell(x, y, ID.molten_metal); gridTemp[i] = 2300; return true; }
+          if (!stillHas) chunkEco[cRow + cx] = 0;
         }
-        stepPowder(x, y, i, id);
-        return true;
       }
-
-      // --- SODIUM (Violent explosive reaction with Water!) ---
-      if (id === ID.sodium) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid === ID.water || nid === ID.salt_water || nid === ID.heavy_water || nid === ID.ice || nid === ID.snow) {
-            clearCell(x, y);
-            explode(x, y, 7, { heat: 1200, color: [255, 224, 118] });
-            return true;
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- WHITE PHOSPHORUS (Auto-ignites on contact with open air; safe underwater!) ---
-      if (id === ID.phosphorus) {
-        if (hasNeighbor(x, y, 0) && rand() < 0.045) {
-          gridTemp[i] = 650;
-          if (y > 0 && gridId[(y - 1) * w + x] === 0) setCell(x, y - 1, rand() < 0.5 ? ID.fire : ID.smoke);
-          if (rand() < 0.25) { setCell(x, y, ID.ember); return true; }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- DRY ICE (Sublimates into cold sinking CO2 fog!) ---
-      if (id === ID.dry_ice) {
-        gridTemp[i] = Math.min(gridTemp[i], -78);
-        if (rand() < 0.04) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const ni = ny * w + nx;
-            if (gridId[ni] === 0) { setCell(nx, ny, ID.co2); gridTemp[ni] = -20; }
-            else { gridTemp[ni] -= 14; wake(nx, ny); }
-          }
-          if (rand() < 0.025) { setCell(x, y, ID.co2); return true; }
-        }
-        return true;
-      }
-
-      // --- QUICKSAND (Slowly swallows heavier powders & creatures!) ---
-      if (id === ID.quicksand) {
-        if (y > 0) {
-          const aboveI = (y - 1) * w + x;
-          const aid = gridId[aboveI];
-          if (aid !== 0 && aid !== ID.quicksand && (elState[aid] === STATE.CREATURE || (elState[aid] === STATE.POWDER && elDensity[aid] > 1.2))) {
-            if (aid !== ID.human_head && rand() < 0.08) {
-              swapCells(i, aboveI, x, y, x, y - 1);
-              return true;
-            }
-          }
-        }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      // --- GASOLINE (Emits flammable vapors) ---
-      if (id === ID.gasoline) {
-        if (y > 0 && gridId[(y - 1) * w + x] === 0 && rand() < 0.004) {
-          setCell(x, y - 1, ID.methane);
-        }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      // --- SODA (Fizzy continuous bubbles!) ---
-      if (id === ID.soda) {
-        if (y > 0 && gridId[(y - 1) * w + x] === 0 && rand() < 0.012) {
-          setCell(x, y - 1, ID.bubble);
-        }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      // --- YEAST (Ferments dough & sugar!) ---
-      if (id === ID.yeast) {
-        if (rand() < 0.03) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid === ID.dough && y > 0 && gridId[(y - 1) * w + x] === 0) {
-              setCell(x, y - 1, ID.dough);
-              if (rand() < 0.4) { setCell(x, y, ID.co2); return true; }
-            } else if (nid === ID.sugar && hasNeighbor(x, y, ID.water)) {
-              setCell(nx, ny, ID.alcohol);
-              setCell(x, y, ID.co2);
-              return true;
-            }
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- HONEYCOMB (Slowly drips honey when warm!) ---
-      if (id === ID.honeycomb) {
-        if (gridTemp[i] > 30 && y < h - 1 && gridId[(y + 1) * w + x] === 0 && rand() < 0.015) {
-          setCell(x, y + 1, ID.honey);
-        }
-        return true;
-      }
-
-      // --- SMOKE / MIST / POISON / CHLORINE / CO2 / HYDROGEN / HELIUM / RAINBOW / AURORA / SPORE ---
-      if (
-        id === ID.smoke || id === ID.mist || id === ID.poison_gas || id === ID.chlorine ||
-        id === ID.co2 || id === ID.hydrogen || id === ID.helium || id === ID.rainbow ||
-        id === ID.aurora || id === ID.spore || id === ID.star_dust
-      ) {
-        if (id === ID.star_dust) {
-          gridLife[i] = (gridLife[i] + 1) % 120;
-          if (rand() < 0.25) stepGas(x, y, i, id);
-          return true;
-        }
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-
-        if ((id === ID.poison_gas || id === ID.chlorine) && rand() < 0.06) {
-          const nx = x + randInt(3) - 1, ny = y + randInt(3) - 1;
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid === ID.grass || nid === ID.leaf || nid === ID.flower || nid === ID.moss) setCell(nx, ny, ID.ash);
-          }
-        }
-        if (id === ID.spore && y < h - 1) {
-          const below = gridId[(y + 1) * w + x];
-          if ((below === ID.dirt || below === ID.wood || below === ID.mud) && rand() < 0.14) {
-            setCell(x, y, ID.mushroom);
-            return true;
-          }
-        }
-        if (id === ID.aurora) {
-          // Drift gracefully across the upper sky
-          if (rand() < 0.4) {
-            const nx = x + (rand() < 0.65 ? 1 : -1);
-            const ny = y + (y > h * 0.35 ? -1 : (rand() < 0.2 ? (rand() < 0.5 ? -1 : 1) : 0));
-            if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
-          }
-          return true;
-        }
-        stepGas(x, y, i, id);
-        return true;
-      }
-
-      // --- TORNADO (Swirling live wind vortex!) ---
-      if (id === ID.tornado) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        const dir = gridMeta[i] === 2 ? -1 : 1;
-        // Inject powerful swirling upward wind into the wind grid!
-        if ((tickCount + x) % 2 === 0) {
-          addWind(x, y, dir * 2.8, -3.4, 14, false);
-          addWind(x - 6, y, 2.6, -2.2, 10, true);
-          addWind(x + 6, y, -2.6, -2.2, 10, true);
-        }
-        // Pull nearby loose material into the spinning funnel!
-        for (let s = 0; s < 5; s++) {
-          const rx = randInt(17) - 8;
-          const ry = randInt(17) - 8;
-          const px = x + rx, py = y + ry;
-          if (!inBounds(px, py)) continue;
-          const pi = py * w + px;
-          const pid = gridId[pi];
-          if (pid !== 0 && pid !== ID.tornado && (elState[pid] === STATE.POWDER || elState[pid] === STATE.LIQUID)) {
-            if (rand() < 0.22) {
-              const tmp = gridTemp[pi], pal = gridPal[pi], v = gridVar[pi];
-              clearCell(px, py);
-              spawnFlyingCell(px, py, -rx * 0.35 + dir * 1.4, -2.2 - rand() * 1.4, pid, tmp, pal, v, 0, 0);
-            }
-          }
-        }
-        if (rand() < 0.22) {
-          const nx = x + dir;
-          if (inBounds(nx, y) && gridId[y * w + nx] === 0) moveCell(i, y * w + nx, x, y, nx, y);
-          else gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      // --- BUBBLE ---
-      if (id === ID.bubble) {
-        if (gridLife[i] <= 1 || gridTemp[i] > 55) {
-          clearCell(x, y);
-          if (gridTemp[i] > 55) Audio.playPop(true);
-          return true;
-        }
-        gridLife[i]--;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid === ID.fire || nid === ID.lava || nid === ID.cactus || nid === ID.crystal || nid === ID.iron) {
-            clearCell(x, y);
-            Audio.playPop(true);
-            return true;
-          }
-        }
-        stepGas(x, y, i, id);
-        return true;
-      }
-
-      // --- BALLOON ---
-      if (id === ID.balloon) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid === ID.fire || nid === ID.lava || nid === ID.cactus || nid === ID.crystal ||
-              nid === ID.laser_beam || nid === ID.spark || nid === ID.iron) {
-            const col = LIST[ID.balloon].palette[gridPal[i] % LIST[ID.balloon].palette.length];
-            clearCell(x, y);
-            Audio.playPop(true);
-            for (let p = 0; p < 7; p++) {
-              const ang = rand() * Math.PI * 2;
-              spawnFxParticle(x, y, Math.cos(ang) * 1.8, Math.sin(ang) * 1.8, col[0], col[1], col[2], 14, 2.5);
-            }
-            return true;
-          }
-        }
-        const wx = getWindX(x, y);
-        const dx = (wx > 0.25 || wx < -0.25) ? (wx > 0 ? 1 : -1) : (rand() < 0.28 ? (rand() < 0.5 ? -1 : 1) : 0);
-        const dy = zeroG ? (rand() < 0.12 ? (rand() < 0.5 ? -1 : 1) : 0) : (rand() < 0.65 ? -1 : 0);
-        const nx = x + dx, ny = y + dy;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-        }
-        return true;
-      }
-
-      // --- CLOUDS (Normal, Rain, Storm, Snow, Acid, Ash, Hail) ---
-      if (
-        id === ID.cloud || id === ID.rain_cloud || id === ID.storm_cloud ||
-        id === ID.snow_cloud || id === ID.acid_cloud || id === ID.ash_cloud || id === ID.hail_cloud
-      ) {
-        const wx = getWindX(x, y);
-        const driftForce = (wx > 0.15 || wx < -0.15) ? wx * 0.45 : 0.15;
-        if (rand() < Math.min(0.88, Math.abs(driftForce))) {
-          const nx = x + (driftForce >= 0 ? 1 : -1);
-          if (inBounds(nx, y) && gridId[y * w + nx] === 0) {
-            moveCell(i, y * w + nx, x, y, nx, y);
-            return true;
-          } else if (nx >= w && gridId[y * w] === 0) {
-            moveCell(i, y * w, x, y, 0, y);
-            return true;
-          } else if (nx < 0 && gridId[y * w + (w - 1)] === 0) {
-            moveCell(i, y * w + (w - 1), x, y, w - 1, y);
-            return true;
-          }
-        }
-
-        if (id === ID.cloud && y < h - 1 && gridId[(y + 1) * w + x] === ID.steam) {
-          clearCell(x, y + 1);
-          setCell(x, y, ID.rain_cloud);
-          return true;
-        }
-
-        if (y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          if (id === ID.cloud && rand() < 0.0016) setCell(x, y + 1, ID.water);
-          else if (id === ID.rain_cloud && rand() < 0.015) setCell(x, y + 1, ID.water);
-          else if (id === ID.snow_cloud && rand() < 0.013) setCell(x, y + 1, ID.snow);
-          else if (id === ID.acid_cloud && rand() < 0.012) setCell(x, y + 1, ID.acid);
-          else if (id === ID.ash_cloud && rand() < 0.014) setCell(x, y + 1, rand() < 0.14 ? ID.ember : ID.ash);
-          else if (id === ID.hail_cloud && rand() < 0.009) {
-            spawnFlyingCell(x, y + 1, (rand() - 0.5) * 0.6 + wx * 0.3, 2.2, ID.ice, -12, 0, 0, 0, 0);
-          } else if (id === ID.storm_cloud) {
-            if (rand() < 0.022) setCell(x, y + 1, ID.water);
-            else if (rand() < 0.00055) strikeLightning(x, y + 1);
-          }
-        }
-        return true;
-      }
-
-      // --- STEAM ---
-      if (id === ID.steam) {
-        if (y <= 3) {
-          if (rand() < 0.04) setCell(x, y, ID.cloud);
-          else if (rand() < 0.18) clearCell(x, y);
-          return true;
-        }
-        stepGas(x, y, i, id);
-        return true;
-      }
-
-      // --- SUNLIGHT ---
-      if (id === ID.sunlight) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        const ny = y + 1;
-        const nx = x + (rand() < 0.25 ? 1 : 0);
-        if (inBounds(nx, ny)) {
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid === 0) moveCell(i, ni, x, y, nx, ny);
-          else if (nid === ID.solar_panel) { gridCharge[ni] = 4; wake(nx, ny); clearCell(x, y); }
-          else if (nid === ID.water || nid === ID.mist) setCell(x, y, ID.rainbow);
-          else if (nid === ID.seed) { setCell(nx, ny, rand() < 0.4 ? ID.flower : ID.grass); clearCell(x, y); }
-          else if (nid === ID.glass || nid === ID.reinforced_glass || nid === ID.diamond) {
-            if (inBounds(nx, ny + 1) && gridId[(ny + 1) * w + nx] === 0) moveCell(i, (ny + 1) * w + nx, x, y, nx, ny + 1);
-          } else {
-            gridTemp[ni] = Math.min(85, gridTemp[ni] + 1.5);
-            wake(nx, ny);
-            clearCell(x, y);
-          }
-        } else {
-          clearCell(x, y);
-        }
-        return true;
-      }
-
-      // --- SPARK ---
-      if (id === ID.spark) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid === 0) continue;
-          if (elConduct[nid] > 0 && gridCharge[ni] === 0) { gridCharge[ni] = 4; wake(nx, ny); }
-          else if (nid === ID.methane || nid === ID.gunpowder || nid === ID.gasoline) { explode(nx, ny, 7); return true; }
-          else if (nid === ID.hydrogen) { explode(nx, ny, 10, { color: [152, 208, 255] }); return true; }
-          else if (nid === ID.tnt) { explode(nx, ny, 15); return true; }
-          else if (nid === ID.c4) { explode(nx, ny, 20); return true; }
-          else if (nid === ID.nitro) { explode(nx, ny, 16); return true; }
-          else if (nid === ID.bomb) { explode(nx, ny, 11); return true; }
-          else if (nid === ID.nuke) { detonateNuke(nx, ny); return true; }
-        }
-        const nx = x + randInt(3) - 1, ny = y + randInt(3) - 1;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
-        return true;
-      }
-
-      // --- PLASMA ---
-      if (id === ID.plasma) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        gridTemp[i] = 2400;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid !== 0 && elBlastResist[nid] < 0.95) {
-            gridTemp[ni] += 260;
-            wake(nx, ny);
-            if (rand() < 0.14) setCell(nx, ny, ID.fire);
-          }
-        }
-        stepGas(x, y, i, id);
-        return true;
-      }
-
-      // --- FIREBALL ---
-      if (id === ID.fireball) {
-        const dirX = gridMeta[i] === 2 ? -1 : 1;
-        const nx = x + dirX;
-        const ny = y + (gridLife[i] < 100 && rand() < 0.35 ? 1 : 0);
-        gridLife[i]--;
-        if (!inBounds(nx, ny) || gridLife[i] <= 0) { clearCell(x, y); return true; }
-        const nid = gridId[ny * w + nx];
-        if (nid === 0 || elState[nid] === STATE.GAS || nid === ID.fire) {
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-          setCell(x, y, ID.fire);
-          spawnFxParticle(x, y, -dirX * 0.6, -0.5, 255, 168, 72, 10, 3);
-        } else {
-          clearCell(x, y);
-          explode(x, y, 8, { heat: 1200, color: [255, 146, 56] });
-        }
-        return true;
-      }
-
-      // --- TESLA COIL (Zaps nearby conductors with electric arcs!) ---
-      if (id === ID.tesla) {
-        if ((tickCount + x + y) % 14 === 0) {
-          const range = gridCharge[i] > 0 ? 26 : 18;
-          for (let tries = 0; tries < 10; tries++) {
-            const tx = x + randInt(range * 2 + 1) - range;
-            const ty = y + randInt(range * 2 + 1) - range;
-            if (!inBounds(tx, ty) || (tx === x && ty === y)) continue;
-            const ti = ty * w + tx;
-            const tid = gridId[ti];
-            if (tid !== 0 && elConduct[tid] > 0.35 && tid !== ID.tesla) {
-              gridCharge[ti] = 4;
-              wake(tx, ty);
-              // Draw lightning arc particles between tesla and target
-              const steps = 8;
-              for (let s = 1; s < steps; s++) {
-                const u = s / steps;
-                spawnFxParticle(
-                  x + (tx - x) * u + (rand() - 0.5) * 1.6,
-                  y + (ty - y) * u + (rand() - 0.5) * 1.6,
-                  0, 0, 178, 224, 255, 6, 2.5
-                );
-              }
-              Audio.playZap(false);
-              break;
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- SOLAR PANEL (Generates clean power in daylight or under light!) ---
-      if (id === ID.solar_panel) {
-        if ((tickCount + x) % 12 === 0 && viewMode !== VIEW_NIGHT) {
-          // Check clear sky directly above (fast sample)
-          let lit = hasNeighbor(x, y, ID.sunlight) || hasNeighbor(x, y, ID.lamp) || hasNeighbor(x, y, ID.fire);
-          if (!lit) {
-            lit = true;
-            for (let sy = y - 1; sy >= 0; sy -= 3) {
-              const sid = gridId[sy * w + x];
-              if (sid !== 0 && sid !== ID.glass && sid !== ID.reinforced_glass && elState[sid] !== STATE.GAS) {
-                lit = false; break;
-              }
-            }
-          }
-          if (lit) {
-            gridCharge[i] = 4;
-            gridLife[i] = 18;
-          }
-        } else if (gridLife[i] > 0) {
-          gridLife[i]--;
-        }
-        return true;
-      }
-
-      // --- MICROWAVE (Heats food & water through glass!) ---
-      if (id === ID.microwave) {
-        if ((gridCharge[i] > 0 || tickCount % 4 === 0) && tickCount % 2 === 0) {
-          for (let step = 1; step < 36 && x + step < w; step++) {
-            const bx = x + step;
-            const bi = y * w + bx;
-            const bid = gridId[bi];
-            if (bid === 0 || bid === ID.glass || bid === ID.plastic || elState[bid] === STATE.GAS) continue;
-            if (elConduct[bid] > 0.7) {
-              // Metal in a microwave sparks!!
-              if (rand() < 0.25 && bx > 0 && gridId[bi - 1] === 0) setCell(bx - 1, y, ID.spark);
-              break;
-            }
-            if (bid === ID.water || elEdible[bid] || bid === ID.popcorn_kernel) {
-              gridTemp[bi] += 18;
-              wake(bx, y);
-              if (rand() < 0.15) spawnFxParticle(bx, y, 0, -0.5, 224, 152, 255, 8, 2);
-            } else {
-              break;
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- ACID ---
-      if (id === ID.acid) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4_DOWN[k][0], ny = y + CARD4_DOWN[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid !== 0 && !elAcidResist[nid] && nid !== ID.oxidized_copper && nid !== ID.limestone && nid !== ID.bleach && rand() < 0.085) {
-            setCell(nx, ny, rand() < 0.45 ? ID.poison_gas : 0);
-            if (rand() < 0.65) { clearCell(x, y); Audio.playSizzle(); return true; }
-            Audio.playSizzle();
-            break;
-          }
-        }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      // --- SOAP ---
-      if (id === ID.soap) {
-        if (hasWind) {
-          const wx = getWindX(x, y), wy = getWindY(x, y);
-          if ((wx * wx + wy * wy) > 0.42 && y > 0 && gridId[(y - 1) * w + x] === 0 && rand() < 0.06) {
-            setCell(x, y - 1, ID.bubble);
-          }
-        }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      // --- LIQUID NITROGEN & LIQUID OXYGEN ---
-      if (id === ID.liquid_nitrogen || id === ID.liquid_oxygen) {
-        const isN2 = id === ID.liquid_nitrogen;
-        gridTemp[i] = Math.min(gridTemp[i], isN2 ? -170 : -160);
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          if (gridId[ni] !== 0) { gridTemp[ni] -= isN2 ? 32 : 20; wake(nx, ny); }
-        }
-        if (rand() < 0.01) { setCell(x, y, ID.mist); return true; }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      // --- POPCORN KERNEL ---
-      if (id === ID.popcorn_kernel) {
-        if (gridTemp[i] >= 132) {
-          Audio.playPop(true);
-          clearCell(x, y);
-          spawnFlyingCell(x, y - 1, (rand() - 0.5) * 2.2, -2.6 - rand() * 1.6, ID.popcorn, 95, randInt(3), 0, 0, 0);
-          spawnFxParticle(x, y, (rand() - 0.5) * 1.5, -2.4, 250, 240, 200, 12, 2.5);
-          return true;
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- SEED / POLLEN / LIFE SEED ---
-      if (id === ID.seed || id === ID.pollen) {
-        if (y < h - 1) {
-          const below = gridId[(y + 1) * w + x];
-          if (below === ID.dirt || below === ID.mud || below === ID.moss || below === ID.grass) {
-            const wet = below === ID.mud || hasNeighbor(x, y, ID.water);
-            if (rand() < (wet ? 0.09 : 0.01)) {
-              setCell(x, y, id === ID.pollen || rand() < 0.32 ? ID.flower : ID.grass);
-              return true;
-            }
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.life_seed) {
-        if (y < h - 1 && gridId[(y + 1) * w + x] !== 0) {
-          // Bloom a lush magical oasis!
-          setCell(x, y, ID.sapling);
-          for (let dx = -6; dx <= 6; dx++) {
-            const gx = x + dx;
-            if (!inBounds(gx, y)) continue;
-            if (gridId[y * w + gx] === 0 && rand() < 0.6) setCell(gx, y, rand() < 0.45 ? ID.flower : ID.grass);
-            if (y > 4 && gridId[(y - 4) * w + gx] === 0 && rand() < 0.14) setCell(gx, y - 4, rand() < 0.5 ? ID.firefly : ID.butterfly);
-          }
-          Audio.playChime();
-          return true;
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- SAPLING ---
-      if (id === ID.sapling) {
-        const dirMode = gridMeta[i];
-        if (dirMode === 0) {
-          const below = y < h - 1 ? gridId[(y + 1) * w + x] : 0;
-          if (below === ID.dirt || below === ID.mud || below === ID.grass || below === ID.moss) {
-            gridMeta[i] = 1;
-          } else {
-            stepPowder(x, y, i, id);
-            return true;
-          }
-        }
-
-        const budget = gridLife[i];
-        if (budget <= 1) {
-          setCell(x, y, ID.leaf);
-          const rad = 3 + randInt(2);
-          for (let dy = -rad; dy <= 1; dy++) {
-            for (let dx = -rad; dx <= rad; dx++) {
-              if (dx * dx + dy * dy > rad * rad + 1) continue;
-              const lx = x + dx, ly = y + dy;
-              if (inBounds(lx, ly) && gridId[ly * w + lx] === 0 && rand() < 0.84) setCell(lx, ly, ID.leaf);
-            }
-          }
-          if (y + 2 < h && gridId[(y + 2) * w + x] === 0 && rand() < 0.45) setCell(x, y + 2, ID.berry);
-          return true;
-        }
-
-        if (rand() < 0.16) {
-          let dx = 0;
-          if (dirMode === 2) dx = rand() < 0.65 ? -1 : 0;
-          else if (dirMode === 3) dx = rand() < 0.65 ? 1 : 0;
-          else if (rand() < 0.24) dx = rand() < 0.5 ? -1 : 1;
-
-          const nx = x + dx, ny = y - 1;
-          setCell(x, y, ID.wood);
-          if (inBounds(nx, ny) && (gridId[ny * w + nx] === 0 || gridId[ny * w + nx] === ID.leaf)) {
-            setCell(nx, ny, ID.sapling, dirMode || 1);
-            gridLife[ny * w + nx] = budget - 1;
-            if (budget > 5 && budget < 14 && (dirMode === 1 || dirMode === 0) && rand() < 0.28) {
-              const bx = x + (rand() < 0.5 ? -1 : 1);
-              if (inBounds(bx, ny) && gridId[ny * w + bx] === 0) {
-                setCell(bx, ny, ID.sapling, bx < x ? 2 : 3);
-                gridLife[ny * w + bx] = Math.max(4, (budget * 0.55) | 0);
-              }
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- BAMBOO (Fast vertical segmented stalk near dirt/water!) ---
-      if (id === ID.bamboo) {
-        if (gridLife[i] > 1 && rand() < 0.032 && y > 1 && gridId[(y - 1) * w + x] === 0) {
-          const under = y < h - 1 ? gridId[(y + 1) * w + x] : 0;
-          if (under === ID.dirt || under === ID.mud || under === ID.grass || under === ID.bamboo) {
-            setCell(x, y - 1, ID.bamboo, gridLife[i] - 1);
-            gridLife[i] = 1;
-            if (rand() < 0.22 && x > 0 && gridId[y * w + x - 1] === 0) setCell(x - 1, y, ID.leaf);
-            if (rand() < 0.22 && x < w - 1 && gridId[y * w + x + 1] === 0) setCell(x + 1, y, ID.leaf);
-          }
-        }
-        return true;
-      }
-
-      // --- KELP & CORAL (Underwater living ecosystem!) ---
-      if (id === ID.kelp) {
-        if (gridLife[i] > 1 && rand() < 0.012 && y > 2) {
-          const above = gridId[(y - 1) * w + x];
-          if (above === ID.water || above === ID.salt_water) {
-            const dx = rand() < 0.25 ? (rand() < 0.5 ? -1 : 1) : 0;
-            const nx = Math.max(0, Math.min(w - 1, x + dx));
-            if (gridId[(y - 1) * w + nx] === ID.water || gridId[(y - 1) * w + nx] === ID.salt_water) {
-              setCell(nx, y - 1, ID.kelp, gridLife[i] - 1);
-              gridLife[i] = 1;
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.coral) {
-        if (gridLife[i] > 1 && rand() < 0.008) {
-          const d = CRYSTAL_DIRS[randInt(5)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid === ID.salt_water || nid === ID.water) {
-              setCell(nx, ny, ID.coral, gridLife[i] - 1);
-              gridPal[ny * w + nx] = gridPal[i];
-              gridLife[i]--;
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- MOLD (Spreads on damp food & organic matter) ---
-      if (id === ID.mold) {
-        if (rand() < 0.014) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid === ID.bread || nid === ID.cake || nid === ID.cheese || nid === ID.wood || nid === ID.paper || nid === ID.cloth) {
-              setCell(nx, ny, ID.mold);
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- CACTUS ---
-      if (id === ID.cactus) {
-        if (gridLife[i] > 1 && rand() < 0.006 && y > 1 && gridId[(y - 1) * w + x] === 0) {
-          const onSand = (y < h - 1 && (gridId[(y + 1) * w + x] === ID.sand || gridId[(y + 1) * w + x] === ID.wet_sand || gridId[(y + 1) * w + x] === ID.cactus));
-          if (onSand) {
-            setCell(x, y - 1, ID.cactus, gridLife[i] - 1);
-            gridLife[i] = 1;
-          }
-        } else if (gridLife[i] === 1 && y > 1 && gridId[(y - 1) * w + x] === 0 && rand() < 0.002) {
-          setCell(x, y - 1, ID.flower);
-          gridLife[i] = 0;
-        }
-        return true;
-      }
-
-      // --- GRASS / FLOWER / LEAF / MOSS / VINE / MUSHROOM / ALGAE ---
-      if (id === ID.grass) {
-        if (rand() < 0.0025) {
-          const sx = x + (rand() < 0.5 ? -1 : 1);
-          const sy = y + randInt(3) - 1;
-          if (inBounds(sx, sy) && gridId[sy * w + sx] === 0 && sy < h - 1) {
-            const under = gridId[(sy + 1) * w + sx];
-            if (under === ID.dirt || under === ID.mud) setCell(sx, sy, rand() < 0.14 ? ID.flower : ID.grass);
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.flower) {
-        if (hasWind) {
-          const wx = getWindX(x, y);
-          if ((wx > 0.65 || wx < -0.65) && y > 0 && gridId[(y - 1) * w + x] === 0 && rand() < 0.02) {
-            setCell(x, y - 1, rand() < 0.5 ? ID.petal : ID.pollen);
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.leaf) {
-        if (hasWind) {
-          const wx = getWindX(x, y);
-          if ((wx > 1.6 || wx < -1.6) && y < h - 1 && gridId[(y + 1) * w + x] === 0 && rand() < 0.012) {
-            setCell(x, y + 1, ID.petal);
-            return true;
-          }
-        }
-        if (y < h - 1 && gridId[(y + 1) * w + x] === 0 && rand() < 0.00016) setCell(x, y + 1, ID.berry);
-        return true;
-      }
-
-      if (id === ID.moss) {
-        if (rand() < 0.0035) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-            for (let k = 0; k < 4; k++) {
-              const ax = nx + CARD4[k][0], ay = ny + CARD4[k][1];
-              if (!inBounds(ax, ay)) continue;
-              const aid = gridId[ay * w + ax];
-              if (aid === ID.rock || aid === ID.wood || aid === ID.brick || aid === ID.mud) {
-                setCell(nx, ny, ID.moss);
-                break;
-              }
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.vine) {
-        if (rand() < 0.0055 && y < h - 2 && gridId[(y + 1) * w + x] === 0 && rand() < 0.72) setCell(x, y + 1, ID.vine);
-        return true;
-      }
-
-      if (id === ID.mushroom) {
-        if (rand() < 0.002 && y > 0 && gridId[(y - 1) * w + x] === 0) setCell(x, y - 1, ID.spore);
-        return true;
-      }
-
-      if (id === ID.algae) {
-        if (rand() < 0.004) {
-          const d = CARD4[randInt(3)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny) && gridId[ny * w + nx] === ID.water) setCell(nx, ny, ID.algae);
-        }
-        return true;
-      }
-
-      // --- HUMAN ---
-      if (id === ID.human) return stepHuman(x, y, i);
-      if (id === ID.human_head) {
-        if (y >= h - 1 || gridId[(y + 1) * w + x] !== ID.human) {
-          if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          else if (rand() < 0.08) clearCell(x, y);
-        }
-        return true;
-      }
-
-      // --- CREATURES (Bird, Butterfly, Duck, Frog, Turtle, Crab, Fish, Bee, Firefly, Ant, Spider, Snail, Worm) ---
-      if (id === ID.bird) {
-        if (rand() < 0.35) return true;
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        const below = y < h - 1 ? gridId[(y + 1) * w + x] : 0;
-        if ((below === ID.leaf || below === ID.wood) && rand() < 0.92) {
-          if (rand() < 0.004) Audio.playChirp();
-          return true;
-        }
-        if (rand() < 0.0012) Audio.playChirp();
-        for (let k = 0; k < 4; k++) {
-          const fx = x + CARD4[k][0], fy = y + CARD4[k][1];
-          if (inBounds(fx, fy) && (gridId[fy * w + fx] === ID.berry || gridId[fy * w + fx] === ID.seed)) {
-            clearCell(fx, fy);
-            spawnFxParticle(fx, fy, 0, -0.7, 250, 224, 140, 12, 2);
-            Audio.playChirp();
-            break;
-          }
-        }
-        if (rand() < 0.04) dir = -dir;
-        const dy = y > h * 0.55 ? -1 : (y < 8 ? 1 : (rand() < 0.45 ? (rand() < 0.5 ? -1 : 1) : 0));
-        const nx = x + dir, ny = y + dy;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-          gridMeta[i] = dir === 1 ? 1 : 2;
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.butterfly) {
-        if (rand() < 0.42) return true;
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        if (hasNeighbor(x, y, ID.flower) && rand() < 0.04 && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          setCell(x, y + 1, ID.pollen);
-        }
-        if (rand() < 0.08) dir = -dir;
-        const wx = getWindX(x, y);
-        const dx = (wx > 1.0 || wx < -1.0) ? (wx > 0 ? 1 : -1) : dir;
-        const dy = rand() < 0.55 ? (rand() < 0.5 ? -1 : 1) : 0;
-        const nx = x + dx, ny = y + dy;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-          gridMeta[i] = dx >= 0 ? 1 : 2;
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.duck) {
-        if (rand() < 0.5) return true;
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        if (y > 0 && (gridId[(y - 1) * w + x] === ID.water || gridId[(y - 1) * w + x] === ID.salt_water)) {
-          swapCells(i, (y - 1) * w + x, x, y, x, y - 1);
-          return true;
-        }
-        if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          return true;
-        }
-        if (rand() < 0.04) dir = -dir;
-        const nx = x + dir;
-        if (inBounds(nx, y) && gridId[y * w + nx] === 0) {
-          gridMeta[i] = dir === 1 ? 1 : 2;
-          moveCell(i, y * w + nx, x, y, nx, y);
-        } else if (inBounds(nx, y) && gridId[y * w + nx] === ID.water && y > 0 && gridId[(y - 1) * w + nx] === 0) {
-          gridMeta[i] = dir === 1 ? 1 : 2;
-          moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1);
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.frog) {
-        for (let k = 0; k < 4; k++) {
-          const bx = x + CARD4[k][0], by = y + CARD4[k][1];
-          if (inBounds(bx, by)) {
-            const bid = gridId[by * w + bx];
-            if (bid === ID.ant || bid === ID.bee || bid === ID.firefly || bid === ID.butterfly) {
-              clearCell(bx, by);
-              Audio.playPop(true);
-              break;
-            }
-          }
-        }
-        if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          return true;
-        }
-        if (rand() < 0.035) {
-          const dir = rand() < 0.5 ? -1 : 1;
-          const tx = x + dir * (2 + randInt(3));
-          const ty = y - (2 + randInt(3));
-          if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) {
-            moveCell(i, ty * w + tx, x, y, tx, ty);
-            Audio.playBounce();
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.turtle) {
-        if (rand() < 0.68) return true;
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        const inW = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.salt_water);
-        if (!inW && !zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          return true;
-        }
-        if (rand() < 0.05) dir = -dir;
-        const nx = x + dir;
-        const ny = inW && rand() < 0.25 ? y + (rand() < 0.5 ? -1 : 1) : y;
-        if (inBounds(nx, ny)) {
-          const ni = ny * w + nx;
-          if (gridId[ni] === 0 || gridId[ni] === ID.water || gridId[ni] === ID.salt_water) {
-            gridMeta[i] = dir === 1 ? 1 : 2;
-            swapCells(i, ni, x, y, nx, ny);
-          } else {
-            gridMeta[i] = dir === 1 ? 2 : 1;
-          }
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.crab) {
-        if (rand() < 0.45) return true;
-        if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          return true;
-        }
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        if (rand() < 0.06) dir = -dir;
-        const nx = x + dir;
-        if (inBounds(nx, y)) {
-          const ni = y * w + nx;
-          if (gridId[ni] === 0 || gridId[ni] === ID.water) {
-            gridMeta[i] = dir === 1 ? 1 : 2;
-            swapCells(i, ni, x, y, nx, y);
-          } else if (y > 0 && gridId[(y - 1) * w + nx] === 0) {
-            gridMeta[i] = dir === 1 ? 1 : 2;
-            moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1);
-          } else {
-            gridMeta[i] = dir === 1 ? 2 : 1;
-          }
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.fish) {
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        const inWater = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.salt_water);
-        if (!inWater) {
-          if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          else if (rand() < 0.14 && y > 0 && gridId[(y - 1) * w + x] === 0) moveCell(i, (y - 1) * w + x, x, y, x, y - 1);
-          return true;
-        }
-        if (rand() < 0.04) dir = -dir;
-        const dy = rand() < 0.18 ? (rand() < 0.5 ? -1 : 1) : 0;
-        const nx = x + dir, ny = y + dy;
-        if (inBounds(nx, ny)) {
-          const nid = gridId[ny * w + nx];
-          if (nid === ID.algae) {
-            setCell(nx, ny, ID.water);
-            spawnFxParticle(nx, ny, 0, -0.5, 160, 235, 175, 12, 2);
-          } else if (nid === ID.water || nid === ID.salt_water) {
-            gridMeta[i] = dir === 1 ? 1 : 2;
-            swapCells(i, ny * w + nx, x, y, nx, ny);
-            return true;
-          }
-        }
-        gridMeta[i] = dir === 1 ? 2 : 1;
-        return true;
-      }
-
-      if (id === ID.bee) {
-        if (rand() < 0.45) return true;
-        let dx = randInt(3) - 1, dy = randInt(3) - 1;
-        let found = false;
-        for (let sy = -5; sy <= 5 && !found; sy += 2) {
-          for (let sx = -5; sx <= 5; sx += 2) {
-            const fx = x + sx, fy = y + sy;
-            if (inBounds(fx, fy) && gridId[fy * w + fx] === ID.flower) {
-              dx = sx === 0 ? 0 : (sx > 0 ? 1 : -1);
-              dy = sy === 0 ? 0 : (sy > 0 ? 1 : -1);
-              found = true;
-              break;
-            }
-          }
-        }
-        if (hasNeighbor(x, y, ID.flower)) {
-          if (rand() < 0.05 && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-            setCell(x, y + 1, ID.honey);
-            spawnFxParticle(x, y, 0, -0.6, 245, 198, 72, 14, 2);
-          } else if (rand() < 0.03 && y > 0 && gridId[(y - 1) * w + x] === 0) {
-            setCell(x, y - 1, ID.petal);
-          }
-        }
-        if (hasWind) {
-          const wx = getWindX(x, y);
-          if (wx > 1.2 || wx < -1.2) dx = wx > 0 ? 1 : -1;
-        }
-        const nx = x + dx, ny = y + dy;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
-        return true;
-      }
-
-      if (id === ID.firefly) {
-        gridLife[i] = (gridLife[i] + 1) % 120;
-        if (rand() < 0.55) return true;
-        const wx = getWindX(x, y);
-        const dx = (wx > 0.8 || wx < -0.8) ? (wx > 0 ? 1 : -1) : (randInt(3) - 1);
-        const dy = rand() < 0.5 ? (Math.sin(gridLife[i] * 0.15) >= 0 ? -1 : 1) : 0;
-        const nx = x + dx, ny = y + dy;
-        if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
-        return true;
-      }
-
-      if (id === ID.spider) {
-        if (rand() < 0.45) return true;
-        // Eat touching bugs
-        for (let k = 0; k < 4; k++) {
-          const bx = x + CARD4[k][0], by = y + CARD4[k][1];
-          if (inBounds(bx, by)) {
-            const bid = gridId[by * w + bx];
-            if (bid === ID.ant || bid === ID.bee || bid === ID.butterfly || bid === ID.firefly) {
-              clearCell(bx, by); Audio.playPop(true); break;
-            }
-          }
-        }
-        // Climb near walls/webs & spin silk
-        const d = CARD4[randInt(4)];
-        const nx = x + d[0], ny = y + d[1];
-        if (inBounds(nx, ny) && (gridId[ny * w + nx] === 0 || gridId[ny * w + nx] === ID.web)) {
-          const hadSolidNear = hasNeighbor(nx, ny, ID.wood) || hasNeighbor(nx, ny, ID.brick) ||
-            hasNeighbor(nx, ny, ID.rock) || hasNeighbor(nx, ny, ID.web) || hasNeighbor(nx, ny, ID.wall) ||
-            hasNeighbor(nx, ny, ID.leaf);
-          if (hadSolidNear || ny > y) {
-            const spinWeb = gridId[ny * w + nx] === 0 && rand() < 0.16;
-            moveCell(i, ny * w + nx, x, y, nx, ny);
-            if (spinWeb) setCell(x, y, ID.web);
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.snail) {
-        if (rand() < 0.8) return true;
-        if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          return true;
-        }
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        if (rand() < 0.06) dir = -dir;
-        const nx = x + dir;
-        if (inBounds(nx, y)) {
-          const ni = y * w + nx;
-          if (gridId[ni] === 0) {
-            gridMeta[i] = dir === 1 ? 1 : 2;
-            moveCell(i, ni, x, y, nx, y);
-            if (rand() < 0.15) setCell(x, y, ID.slime);
-          } else if (gridId[ni] === ID.moss || gridId[ni] === ID.leaf) {
-            clearCell(nx, y);
-          } else if (y > 0 && gridId[(y - 1) * w + nx] === 0) {
-            moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1);
-          } else {
-            gridMeta[i] = dir === 1 ? 2 : 1;
-          }
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.ant) {
-        if (rand() < 0.3) return true;
-        let dir = gridMeta[i] === 2 ? -1 : 1;
-        for (let k = 0; k < 4; k++) {
-          const fx = x + CARD4[k][0], fy = y + CARD4[k][1];
-          if (inBounds(fx, fy) && elEdible[gridId[fy * w + fx]] && rand() < 0.12) {
-            clearCell(fx, fy);
-            spawnFxParticle(fx, fy, 0, -0.5, 245, 224, 168, 10, 2);
-            break;
-          }
-        }
-        const supported = (y >= h - 1 || gridId[(y + 1) * w + x] !== 0) ||
-          (x > 0 && gridId[y * w + x - 1] !== 0) ||
-          (x < w - 1 && gridId[y * w + x + 1] !== 0);
-        if (!zeroG && !supported && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          moveCell(i, (y + 1) * w + x, x, y, x, y + 1);
-          return true;
-        }
-        if (rand() < 0.05) dir = -dir;
-        const nx = x + dir;
-        if (inBounds(nx, y)) {
-          const ni = y * w + nx;
-          if (gridId[ni] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, ni, x, y, nx, y); }
-          else if ((gridId[ni] === ID.dirt || gridId[ni] === ID.sand) && rand() < 0.18) {
-            gridMeta[i] = dir === 1 ? 1 : 2; clearCell(nx, y); moveCell(i, ni, x, y, nx, y);
-          } else if (y > 0 && gridId[(y - 1) * w + nx] === 0) {
-            gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1);
-          } else {
-            gridMeta[i] = dir === 1 ? 2 : 1;
-          }
-        } else {
-          gridMeta[i] = dir === 1 ? 2 : 1;
-        }
-        return true;
-      }
-
-      if (id === ID.worm) {
-        if (rand() < 0.6) return true;
-        const d = CARD4[randInt(4)];
-        const nx = x + d[0], ny = y + d[1];
-        if (inBounds(nx, ny)) {
-          const nid = gridId[ny * w + nx];
-          if (nid === ID.dirt || nid === ID.mud) { swapCells(i, ny * w + nx, x, y, nx, ny); return true; }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.virus) {
-        if (rand() < 0.07) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid !== 0 && nid !== ID.virus && elOrganic[nid]) setCell(nx, ny, ID.virus);
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      // --- FIREWORK / METEOR / EXPLOSIVES ---
-      if (id === ID.firework) {
-        if (gridLife[i] <= 1 || y <= 3) {
-          const pal = gridPal[i]; clearCell(x, y); burstFirework(x, y, pal); return true;
-        }
-        gridLife[i]--;
-        const dx = rand() < 0.28 ? (rand() < 0.5 ? -1 : 1) : 0;
-        const ny = y - 1;
-        const nx = Math.max(0, Math.min(w - 1, x + dx));
-        if (ny >= 0 && (gridId[ny * w + nx] === 0 || elState[gridId[ny * w + nx]] === STATE.GAS)) {
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-          if (rand() < 0.65) { setCell(x, y, ID.ember); gridLife[y * w + x] = 8 + randInt(8); }
-        } else {
-          const pal = gridPal[i]; clearCell(x, y); burstFirework(x, y, pal);
-        }
-        return true;
-      }
-
-      if (id === ID.firework_spark) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        if (rand() < 0.55) stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.meteor) {
-        const dirX = gridMeta[i] === 2 ? -1 : 1;
-        const nx = x + dirX, ny = y + 1;
-        if (!inBounds(nx, ny)) { clearCell(x, y); return true; }
-        const nid = gridId[ny * w + nx];
-        if (nid === 0 || elState[nid] === STATE.GAS || nid === ID.fire) {
-          moveCell(i, ny * w + nx, x, y, nx, ny);
-          setCell(x, y, rand() < 0.6 ? ID.fire : ID.smoke);
-          spawnFxParticle(x, y, -dirX * 0.8, -0.8, 255, 164, 72, 14, 3);
-        } else {
-          clearCell(x, y);
-          explode(x, y, 16, { heat: 1650, lava: true, color: [255, 138, 56] });
-        }
-        return true;
-      }
-
-      if (id === ID.bomb || id === ID.cluster_bomb || id === ID.cluster_sub) {
-        if (gridCharge[i] > 0 || gridTemp[i] >= 170) {
-          clearCell(x, y);
-          if (id === ID.cluster_bomb) detonateCluster(x, y);
-          else explode(x, y, id === ID.cluster_sub ? 8 : 12);
-          return true;
-        }
-        if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          gridMeta[i] = Math.min(20, gridMeta[i] + 1);
-          stepPowder(x, y, i, id);
-        } else {
-          if (gridMeta[i] >= 4) {
-            clearCell(x, y);
-            if (id === ID.cluster_bomb) detonateCluster(x, y);
-            else explode(x, y, id === ID.cluster_sub ? 8 : 12);
-            return true;
-          }
-          gridMeta[i] = 0;
-          if (zeroG) stepZeroGDrift(x, y, i, id);
-        }
-        return true;
-      }
-
-      if (id === ID.tnt) {
-        if (gridCharge[i] > 0 || gridTemp[i] >= 185) { clearCell(x, y); explode(x, y, 16); }
-        return true;
-      }
-
-      if (id === ID.c4) {
-        // Stable against normal fire — ONLY detonates via electricity/spark/shockwave!
-        if (gridCharge[i] > 0 || gridTemp[i] >= 620) {
-          clearCell(x, y);
-          explode(x, y, 21, { heat: 1300, color: [255, 222, 142] });
-        }
-        return true;
-      }
-
-      if (id === ID.nitro) {
-        if (gridCharge[i] > 0 || gridTemp[i] >= 115) {
-          clearCell(x, y);
-          explode(x, y, 16, { heat: 1200, color: [255, 232, 128] });
-          return true;
-        }
-        if (!zeroG && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          gridMeta[i] = Math.min(20, gridMeta[i] + 1);
-          stepLiquid(x, y, i, id);
-        } else {
-          if (gridMeta[i] >= 5) {
-            clearCell(x, y);
-            explode(x, y, 16, { heat: 1200, color: [255, 232, 128] });
-            return true;
-          }
-          gridMeta[i] = 0;
-          stepLiquid(x, y, i, id);
-        }
-        return true;
-      }
-
-      if (id === ID.landmine) {
-        if (gridCharge[i] > 0 || gridTemp[i] >= 200) { clearCell(x, y); explode(x, y, 13); return true; }
-        if (y > 0) {
-          const above = gridId[(y - 1) * w + x];
-          if (above !== 0 && above !== ID.landmine && elState[above] !== STATE.GAS && elState[above] !== STATE.SOLID) {
-            clearCell(x, y);
-            explode(x, y, 13, { heat: 1000 });
-            return true;
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.thermobaric) {
-        if (gridCharge[i] > 0 || gridTemp[i] >= 165) {
-          clearCell(x, y);
-          detonateThermobaric(x, y);
-        }
-        return true;
-      }
-
-      if (id === ID.nuke) {
-        if (gridCharge[i] > 0 || gridTemp[i] >= 190) {
-          clearCell(x, y);
-          detonateNuke(x, y);
-        }
-        return true;
-      }
-
-      // =====================================================================
-      // FULL NUCLEAR REACTOR PHYSICS (Fuel Rod, Uranium, Plutonium, Corium,
-      // Neutron, Radiation, Control Rod, Steam Turbine, Condenser)
-      // =====================================================================
-      if (id === ID.fuel_rod) {
-        // Spontaneous background neutron emission (self-starts reactors smoothly!)
-        if (rand() < 0.0055) {
-          const dir = randInt(8);
-          const nx = x + DIRS8[dir][0], ny = y + DIRS8[dir][1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid === 0) setCell(nx, ny, ID.neutron, dir);
-            else if (nid === ID.water || nid === ID.heavy_water || nid === ID.coolant) {
-              // Emit thermal neutron into coolant & flash Cherenkov blue!
-              gridTemp[ny * w + nx] += 26;
-              gridCharge[ny * w + nx] = 3;
-              wake(nx, ny);
-              const nx2 = nx + DIRS8[dir][0], ny2 = ny + DIRS8[dir][1];
-              if (inBounds(nx2, ny2) && gridId[ny2 * w + nx2] === 0) setCell(nx2, ny2, ID.neutron, dir | 8);
-            }
-          }
-        }
-        // Steady controlled fission heat when submerged (heats coolant smoothly to boiling!)
-        const cooled = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.heavy_water) || hasNeighbor(x, y, ID.coolant);
-        if (cooled) {
-          if (gridTemp[i] < 240) gridTemp[i] += 8.5;
-          if (rand() < 0.08) gridLife[i] = 20; // Cherenkov blue shimmer!
-          else if (gridLife[i] > 0) gridLife[i]--;
-          // Boil a real surface water cell into rising white steam (conserves mass!)
-          if (gridTemp[i] > 105 && rand() < 0.008) {
-            let lastFluidY = -1;
-            for (let up = 1; up <= 28 && y - up > 1; up++) {
-              const uy = y - up;
-              const uid = gridId[uy * w + x];
-              if (uid === ID.water || uid === ID.heavy_water) {
-                lastFluidY = uy;
-              } else if (uid === 0 && lastFluidY !== -1) {
-                setCell(x, lastFluidY, ID.steam);
-                gridTemp[lastFluidY * w + x] = 152;
-                break;
-              } else if (uid !== ID.fuel_rod) {
-                break;
-              }
-            }
-          }
-        } else {
-          // Dry fuel rod without coolant heats steadily toward meltdown unless controlled!
-          if (!hasNeighbor(x, y, ID.control_rod)) gridTemp[i] += 3.2;
-          if (gridLife[i] > 0) gridLife[i]--;
-        }
-
-        // Meltdown if deprived of cooling & overheated past 1450°C!
-        if (gridTemp[i] >= 1450) {
-          setCell(x, y, ID.corium);
-          gridTemp[i] = 2250;
-          if (rand() < 0.12) explode(x, y, 12, { heat: 1600, nuclear: true, color: [152, 248, 138] });
-          return true;
-        }
-        return true;
-      }
-
-      if (id === ID.uranium || id === ID.plutonium) {
-        const isPu = id === ID.plutonium;
-        gridTemp[i] = Math.max(gridTemp[i], isPu ? 68 : 45);
-        if (rand() < (isPu ? 0.009 : 0.004)) {
-          const dir = randInt(8);
-          const nx = x + DIRS8[dir][0], ny = y + DIRS8[dir][1];
-          if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) setCell(nx, ny, ID.neutron, dir);
-        }
-        if (isPu && rand() < 0.005) {
-          const dir = randInt(8);
-          const nx = x + DIRS8[dir][0], ny = y + DIRS8[dir][1];
-          if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) setCell(nx, ny, ID.radiation, dir);
-        }
-        if (gridTemp[i] > (isPu ? 920 : 1080)) {
-          if (isPu || gridTemp[i] > 1280) {
-            clearCell(x, y);
-            explode(x, y, isPu ? 23 : 18, { heat: 2100, nuclear: true, color: [148, 250, 138] });
-          } else {
-            setCell(x, y, ID.corium);
-          }
-          return true;
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.corium) {
-        gridTemp[i] = Math.max(gridTemp[i], 2100);
-        // China Syndrome: slowly melts through concrete, rock, iron, brick!
-        if (y < h - 1 && rand() < 0.035) {
-          const bi = (y + 1) * w + x;
-          const bid = gridId[bi];
-          if (bid !== 0 && bid !== ID.corium && bid !== ID.wall && bid !== ID.titanium && bid !== ID.void && bid !== ID.black_hole) {
-            gridTemp[bi] += 480;
-            wake(x, y + 1);
-            if (elBlastResist[bid] < 0.94 && rand() < 0.18) setCell(x, y + 1, ID.lava);
-          }
-        }
-        if (rand() < 0.015) {
-          const dir = randInt(8);
-          const nx = x + DIRS8[dir][0], ny = y + DIRS8[dir][1];
-          if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) setCell(nx, ny, rand() < 0.5 ? ID.neutron : ID.radiation, dir);
-        }
-        stepLiquid(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.neutron) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        const isThermal = (gridMeta[i] & 8) !== 0;
-        const dxy = DIRS8[gridMeta[i] & 7];
-        const nx = x + dxy[0], ny = y + dxy[1];
-        if (!inBounds(nx, ny)) { clearCell(x, y); return true; }
-        const ni = ny * w + nx;
-        const nid = gridId[ni];
-
-        if (nid === 0) {
-          moveCell(i, ni, x, y, nx, ny);
-        } else if (nid === ID.control_rod || nid === ID.lead || nid === ID.wall) {
-          // Cleanly absorbed by Control Rods or Lead shielding!
-          clearCell(x, y);
-        } else if (nid === ID.fuel_rod) {
-          const fissionChance = isThermal ? 0.86 : 0.34;
-          if (rand() < fissionChance) {
-            // Negative temperature feedback keeps cooled reactors smoothly self-regulating!
-            const tRod = gridTemp[ni];
-            gridTemp[ni] = Math.min(2000, tRod + (isThermal ? 78 : 52));
-            gridLife[ni] = 24;
-            wake(nx, ny);
-            spawnFxParticle(nx, ny, 0, 0, 102, 214, 255, 10, 2.8);
-            if (rand() < 0.08 && Audio.playGeiger) Audio.playGeiger();
-            clearCell(x, y);
-            const emitN = tRod > 620 ? 1 : (rand() < 0.62 ? 2 : 1);
-            for (let k = 0; k < emitN; k++) {
-              const nd = randInt(8);
-              const ox = nx + DIRS8[nd][0], oy = ny + DIRS8[nd][1];
-              if (inBounds(ox, oy) && gridId[oy * w + ox] === 0) setCell(ox, oy, ID.neutron, nd);
-            }
-          } else {
-            gridMeta[i] = (gridMeta[i] + 3) & 7;
-          }
-        } else if (nid === ID.uranium || nid === ID.plutonium) {
-          const isPu = nid === ID.plutonium;
-          gridTemp[ni] += isPu ? 240 : 165;
-          wake(nx, ny);
-          spawnFxParticle(nx, ny, 0, 0, 148, 248, 136, 10, 3);
-          clearCell(x, y);
-          const emitN = isPu ? 3 : 2;
-          for (let k = 0; k < emitN; k++) {
-            const nd = randInt(8);
-            const ox = nx + DIRS8[nd][0], oy = ny + DIRS8[nd][1];
-            if (inBounds(ox, oy) && gridId[oy * w + ox] === 0) setCell(ox, oy, ID.neutron, nd);
-          }
-        } else if (nid === ID.water || nid === ID.heavy_water || nid === ID.coolant) {
-          // Moderate neutron into thermal neutron + Cherenkov blue glow + heat coolant!
-          gridTemp[ni] += nid === ID.heavy_water ? 24 : (nid === ID.coolant ? 18 : 28);
-          gridCharge[ni] = 3; // Triggers Cherenkov glow!
-          wake(nx, ny);
-          const tx = nx + dxy[0], ty = ny + dxy[1];
-          if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) {
-            gridMeta[i] |= 8; // thermalized!
-            moveCell(i, ty * w + tx, x, y, tx, ty);
-          } else if (rand() < 0.45) {
-            clearCell(x, y);
-          } else {
-            gridMeta[i] = ((gridMeta[i] + 2) & 7) | 8;
-          }
-        } else if (nid === ID.graphite) {
-          // Graphite moderator slows fast neutrons into high-efficiency thermal neutrons!
-          gridTemp[ni] += 10;
-          wake(nx, ny);
-          const tx = nx + dxy[0], ty = ny + dxy[1];
-          if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) {
-            gridMeta[i] |= 8;
-            moveCell(i, ty * w + tx, x, y, tx, ty);
-          } else {
-            gridMeta[i] = ((gridMeta[i] + 3) & 7) | 8;
-          }
-        } else if (elRadBlock[nid] > 0 && rand() < elRadBlock[nid]) {
-          clearCell(x, y);
-        } else {
-          gridMeta[i] = (gridMeta[i] + 3) & 7;
-        }
-        return true;
-      }
-
-      if (id === ID.radiation) {
-        if (gridLife[i] <= 1) { clearCell(x, y); return true; }
-        gridLife[i]--;
-        const dxy = DIRS8[gridMeta[i] & 7];
-        const nx = x + dxy[0], ny = y + dxy[1];
-        if (!inBounds(nx, ny)) { clearCell(x, y); return true; }
-        const ni = ny * w + nx;
-        const nid = gridId[ni];
-        if (nid === 0) {
-          moveCell(i, ni, x, y, nx, ny);
-        } else if (elRadBlock[nid] >= 0.8 || rand() < elRadBlock[nid]) {
-          clearCell(x, y);
-        } else {
-          gridTemp[ni] += 8;
-          wake(nx, ny);
-          if (elOrganic[nid] && rand() < 0.14) setCell(nx, ny, ID.ash);
-          // Pass through light materials
-          const tx = nx + dxy[0], ty = ny + dxy[1];
-          if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(i, ty * w + tx, x, y, tx, ty);
-          else clearCell(x, y);
-        }
-        return true;
-      }
-
-      // --- CONTROL ROD (Boron-Carbide Neutron Absorber!) ---
-      if (id === ID.control_rod) {
-        // Absorbs adjacent neutrons (wider radius & cooling when electrified!)
-        const rad = gridCharge[i] > 0 ? 2 : 1;
-        for (let dy = -rad; dy <= rad; dy++) {
-          for (let dx = -rad; dx <= rad; dx++) {
-            const nx = x + dx, ny = y + dy;
-            if (!inBounds(nx, ny)) continue;
-            const ni = ny * w + nx;
-            if (gridId[ni] === ID.neutron || gridId[ni] === ID.radiation) clearCell(nx, ny);
-            else if (gridCharge[i] > 0 && gridTemp[ni] > 60) gridTemp[ni] -= 2.5;
-          }
-        }
-        return true;
-      }
-
-      // --- STEAM TURBINE (Converts Steam -> Continuous Electricity!) ---
-      if (id === ID.steam_turbine) {
-        let hitSteam = false;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          if (gridId[ni] === ID.steam) {
-            hitSteam = true;
-            // Let steam pass through to opposite side or condense slightly
-            const ox = x - CARD4[k][0], oy = y - CARD4[k][1];
-            if (inBounds(ox, oy) && gridId[oy * w + ox] === 0 && rand() < 0.65) {
-              moveCell(ni, oy * w + ox, nx, ny, ox, oy);
-            } else if (rand() < 0.3) {
-              setCell(nx, ny, ID.mist);
-            }
-          }
-        }
-        if (hitSteam) {
-          gridLife[i] = 42;
-          gridCharge[i] = 4;
-        } else if (gridLife[i] > 0) {
-          gridLife[i]--;
-          if ((tickCount + x + y) % 5 === 0) gridCharge[i] = 4;
-        }
-        return true;
-      }
-
-      // --- CONDENSER (Cools Steam back into Liquid Water cleanly!) ---
-      if (id === ID.condenser) {
-        gridTemp[i] += (16 - gridTemp[i]) * 0.22;
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            const nx = x + dx, ny = y + dy;
-            if (!inBounds(nx, ny)) continue;
-            const ni = ny * w + nx;
-            const nid = gridId[ni];
-            if (nid === ID.steam || nid === ID.mist) {
-              clearCell(nx, ny);
-              // Drip condensed cool water out below condenser if free, else right there
-              if (y < h - 1 && gridId[(y + 1) * w + x] === 0) setCell(x, y + 1, ID.water);
-              else setCell(nx, ny, ID.water);
-              gridTemp[ni] = 24;
-            } else if (nid === ID.water || nid === ID.heavy_water || nid === ID.coolant) {
-              gridTemp[ni] += (22 - gridTemp[ni]) * 0.12;
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- FLUID PUMP (Draws liquids & lifts them upward!) ---
-      if (id === ID.pump) {
-        const rate = gridCharge[i] > 0 ? 0.55 : 0.24;
-        if (rand() < rate) {
-          let foundLiquid = 0, fx = -1, fy = -1;
-          // Look below, left, right for liquid
-          const dirs = [[0, 1], [-1, 0], [1, 0]];
-          for (let k = 0; k < 3; k++) {
-            const nx = x + dirs[k][0], ny = y + dirs[k][1];
-            if (inBounds(nx, ny) && elState[gridId[ny * w + nx]] === STATE.LIQUID) {
-              foundLiquid = gridId[ny * w + nx]; fx = nx; fy = ny; break;
-            }
-          }
-          if (foundLiquid) {
-            // Find first empty cell above a vertical stack of pump cells
-            let ty = y - 1;
-            while (ty > 0 && gridId[ty * w + x] === ID.pump) ty--;
-            if (ty >= 0 && gridId[ty * w + x] === 0) {
-              moveCell(fy * w + fx, ty * w + x, fx, fy, x, ty);
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- DRAIN / GRATE (Lets Liquids & Gases pass down, holds Powders/Solids!) ---
-      if (id === ID.drain) {
-        if (y > 0 && y < h - 1) {
-          const aboveI = (y - 1) * w + x;
-          const belowI = (y + 1) * w + x;
-          const aid = gridId[aboveI];
-          if (aid !== 0 && (elState[aid] === STATE.LIQUID || elState[aid] === STATE.GAS) && gridId[belowI] === 0) {
-            moveCell(aboveI, belowI, x, y - 1, x, y + 1);
-          }
-        }
-        return true;
-      }
-
-      // --- SENSOR (Triggers electricity on Heat > 160°C, Radiation, Fire, or Creatures!) ---
-      if (id === ID.sensor) {
-        let trig = gridTemp[i] > 160;
-        if (!trig) {
-          for (let dy = -2; dy <= 2 && !trig; dy++) {
-            for (let dx = -2; dx <= 2; dx++) {
-              const nx = x + dx, ny = y + dy;
-              if (!inBounds(nx, ny)) continue;
-              const ni = ny * w + nx;
-              const nid = gridId[ni];
-              if (nid === ID.radiation || nid === ID.neutron || nid === ID.fire || nid === ID.corium ||
-                  elState[nid] === STATE.CREATURE || gridTemp[ni] > 260) {
-                trig = true; break;
-              }
-            }
-          }
-        }
-        if (trig) { gridCharge[i] = 4; gridLife[i] = 16; }
-        else if (gridLife[i] > 0) gridLife[i]--;
-        return true;
-      }
-
-      // --- CONVEYOR BELTS ---
-      if (id === ID.conveyor_r || id === ID.conveyor_l) {
-        if (y > 0) {
-          const dir = id === ID.conveyor_r ? 1 : -1;
-          const aboveI = (y - 1) * w + x;
-          const aid = gridId[aboveI];
-          if (aid !== 0 && aid !== ID.human_head && elState[aid] !== STATE.SOLID && rand() < 0.72) {
-            const tx = x + dir;
-            if (inBounds(tx, y - 1) && gridId[(y - 1) * w + tx] === 0) {
-              if (aid === ID.human && y > 1 && gridId[(y - 2) * w + x] === ID.human_head && gridId[(y - 2) * w + tx] === 0) {
-                moveCell((y - 2) * w + x, (y - 2) * w + tx, x, y - 2, tx, y - 2);
-              }
-              moveCell(aboveI, (y - 1) * w + tx, x, y - 1, tx, y - 1);
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- LAUNCHER (Catapults objects as ballistic projectiles!) ---
-      if (id === ID.launcher) {
-        if (y > 1 && (gridCharge[i] > 0 || (tickCount + x) % 18 === 0)) {
-          const aboveI = (y - 1) * w + x;
-          const aid = gridId[aboveI];
-          if (aid !== 0 && aid !== ID.human_head && elState[aid] !== STATE.SOLID) {
-            const tmp = gridTemp[aboveI], pal = gridPal[aboveI], v = gridVar[aboveI], meta = gridMeta[aboveI];
-            clearCell(x, y - 1);
-            spawnFlyingCell(x, y - 2, (rand() - 0.5) * 1.6, -4.4 - rand() * 1.6, aid, tmp, pal, v, 0, meta);
-            Audio.playBounce();
-            spawnFxParticle(x, y - 1, 0, -2.5, 255, 196, 112, 10, 3);
-          }
-        }
-        return true;
-      }
-
-      // --- BATTERY / LAMP / LED / HEATER / COOLER / FAN / SPOUT / MAGNET ---
-      if (id === ID.battery) {
-        if ((tickCount + x + y) % 10 === 0) {
-          for (let k = 0; k < 4; k++) {
-            const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-            if (!inBounds(nx, ny)) continue;
-            const ni = ny * w + nx;
-            if (gridId[ni] !== 0 && elConduct[gridId[ni]] > 0 && gridCharge[ni] === 0) {
-              gridCharge[ni] = 4; wake(nx, ny);
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.lamp || id === ID.led) {
-        if (gridCharge[i] > 0) gridLife[i] = 24;
-        else if (gridLife[i] > 0) gridLife[i]--;
-        return true;
-      }
-
-      if (id === ID.heater) {
-        const targetT = gridCharge[i] > 0 ? 680 : 250;
-        gridTemp[i] = targetT;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (inBounds(nx, ny)) {
-            const ni = ny * w + nx;
-            gridTemp[ni] += (targetT - gridTemp[ni]) * 0.14;
-            wake(nx, ny);
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.cooler) {
-        const targetT = gridCharge[i] > 0 ? -130 : -60;
-        gridTemp[i] = targetT;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (inBounds(nx, ny)) {
-            const ni = ny * w + nx;
-            gridTemp[ni] += (targetT - gridTemp[ni]) * 0.14;
-            wake(nx, ny);
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.fan) {
-        const power = gridCharge[i] > 0 ? 3.2 : 1.8;
-        if ((tickCount + x + y) % 3 === 0) addWind(x + 4, y, power, -0.06, 12, false);
-        return true;
-      }
-
-      if (id === ID.spout) {
-        if (rand() < 0.22 && y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-          setCell(x, y + 1, ID.water);
-        }
-        return true;
-      }
-
-      if (id === ID.magnet) {
-        for (let s = 0; s < 8; s++) {
-          const rx = randInt(23) - 11;
-          const ry = randInt(23) - 11;
-          if (rx === 0 && ry === 0) continue;
-          const px = x + rx, py = y + ry;
-          if (!inBounds(px, py)) continue;
-          const pi = py * w + px;
-          const pid = gridId[pi];
-          if (pid === ID.gold || pid === ID.silver || pid === ID.rust || pid === ID.bomb || pid === ID.molten_metal || pid === ID.spark) {
-            const tx = px + (rx > 0 ? -1 : (rx < 0 ? 1 : 0));
-            const ty = py + (ry > 0 ? -1 : (ry < 0 ? 1 : 0));
-            if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(pi, ty * w + tx, px, py, tx, ty);
-          }
-        }
-        return true;
-      }
-
-      // --- LASER ---
-      if (id === ID.laser) {
-        const powered = gridCharge[i] > 0;
-        if (powered || tickCount % 3 === 0) {
-          let bx = x + 1;
-          for (let step = 0; step < 96 && bx < w; step++, bx++) {
-            const bi = y * w + bx;
-            const bid = gridId[bi];
-            if (bid === 0) { setCell(bx, y, ID.laser_beam); gridLife[bi] = 2; }
-            else if (bid === ID.laser_beam) gridLife[bi] = 2;
-            else if (bid === ID.glass || bid === ID.reinforced_glass || bid === ID.water) continue;
-            else if (bid === ID.solar_panel) { gridCharge[bi] = 4; wake(bx, y); break; }
-            else if (bid === ID.diamond) {
-              // Diamond refracts laser up & down!
-              if (y > 1 && gridId[(y - 1) * w + bx] === 0) setCell(bx, y - 1, ID.laser_beam);
-              if (y < h - 2 && gridId[(y + 1) * w + bx] === 0) setCell(bx, y + 1, ID.laser_beam);
-              continue;
-            } else {
-              gridTemp[bi] += powered ? 95 : 36; wake(bx, y);
-              if (elFlammable[bid] > 0.25 && rand() < 0.18) setCell(bx, y, ID.fire);
-              else if (bid === ID.tnt || bid === ID.bomb || bid === ID.nitro) explode(bx, y, 14);
-              break;
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.laser_beam) {
-        if (gridLife[i] <= 1) clearCell(x, y);
-        else gridLife[i]--;
-        return true;
-      }
-
-      // --- CLONER ---
-      if (id === ID.cloner) {
-        if (gridMeta[i] === 0) {
-          for (let k = 0; k < 4; k++) {
-            const nx = x + CARD4_DOWN[k][0], ny = y + CARD4_DOWN[k][1];
-            if (!inBounds(nx, ny)) continue;
-            const nid = gridId[ny * w + nx];
-            if (nid !== 0 && nid !== ID.cloner && nid !== ID.wall && nid !== ID.void &&
-                nid !== ID.black_hole && nid !== ID.white_hole && nid !== ID.portal_blue &&
-                nid !== ID.portal_orange && nid !== ID.human_head) {
-              gridMeta[i] = nid;
-              break;
-            }
-          }
-        } else {
-          const cloneId = gridMeta[i];
-          const isRare = elState[cloneId] === STATE.CREATURE || cloneId === ID.firework || cloneId === ID.meteor || cloneId === ID.bomb || cloneId === ID.balloon || cloneId === ID.nuke;
-          if (rand() < (isRare ? 0.014 : 0.12)) {
-            const d = CARD4[randInt(4)];
-            const nx = x + d[0], ny = y + d[1];
-            if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) setCell(nx, ny, cloneId);
-          }
-        }
-        return true;
-      }
-
-      // --- PIPE ---
-      if (id === ID.pipe) {
-        if (gridMeta[i] === 0) {
-          for (let k = 0; k < 3; k++) {
-            const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-            if (!inBounds(nx, ny)) continue;
-            const nid = gridId[ny * w + nx];
-            if (nid !== 0 && (elState[nid] === STATE.POWDER || elState[nid] === STATE.LIQUID)) {
-              gridMeta[i] = nid; clearCell(nx, ny); break;
-            }
-          }
-        } else {
-          const carried = gridMeta[i];
-          let moved = false;
-          for (let k = 0; k < 4; k++) {
-            const nx = x + PUSH_PIPE[k][0], ny = y + PUSH_PIPE[k][1];
-            if (!inBounds(nx, ny)) continue;
-            const ni = ny * w + nx;
-            if (gridId[ni] === ID.pipe && gridMeta[ni] === 0 && gridUpdated[ni] !== stepStamp) {
-              gridMeta[ni] = carried; gridMeta[i] = 0; gridUpdated[ni] = stepStamp; wake(nx, ny);
-              moved = true; break;
-            }
-          }
-          if (!moved) {
-            for (let k = 0; k < 3; k++) {
-              const nx = x + PUSH_PIPE[k][0], ny = y + PUSH_PIPE[k][1];
-              if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-                setCell(nx, ny, carried); gridMeta[i] = 0; break;
-              }
-            }
-          }
-        }
-        return true;
-      }
-
-      // --- SPRING / BOUNCER ---
-      if (id === ID.spring) {
-        if (y > 1) {
-          const aboveI = (y - 1) * w + x;
-          const aid = gridId[aboveI];
-          if (aid !== 0 && elState[aid] !== STATE.SOLID && aid !== ID.human_head) {
-            const tmp = gridTemp[aboveI], pal = gridPal[aboveI], v = gridVar[aboveI], meta = gridMeta[aboveI];
-            if (aid === ID.human && y > 2 && gridId[(y - 2) * w + x] === ID.human_head) clearCell(x, y - 2);
-            clearCell(x, y - 1);
-            spawnFlyingCell(x, y - 2, (rand() - 0.5) * 1.4, -2.6 - rand() * 1.2, aid, tmp, pal, v, 0, meta);
-            Audio.playBounce();
-            spawnFxParticle(x, y - 1, 0, -2, 245, 178, 96, 10, 2.5);
-          }
-        }
-        return true;
-      }
-
-      // --- PORTALS ---
-      if (id === ID.portal_blue || id === ID.portal_orange) {
-        const destList = id === ID.portal_blue ? orangePortals : bluePortals;
-        if (destList.length === 0) return true;
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const ni = ny * w + nx;
-          const nid = gridId[ni];
-          if (nid === 0 || elState[nid] === STATE.SOLID || nid === ID.human_head) continue;
-          const destIdx = destList[randInt(destList.length)];
-          const dx = destIdx % w, dy = (destIdx / w) | 0;
-          for (let e = 0; e < 4; e++) {
-            const ex = dx + PUSH_PIPE[e][0], ey = dy + PUSH_PIPE[e][1];
-            if (inBounds(ex, ey) && gridId[ey * w + ex] === 0) {
-              if (nid === ID.human && ny > 0 && gridId[(ny - 1) * w + nx] === ID.human_head && ey > 0 && gridId[(ey - 1) * w + ex] === 0) {
-                moveCell((ny - 1) * w + nx, (ey - 1) * w + ex, nx, ny - 1, ex, ey - 1);
-              }
-              moveCell(ni, ey * w + ex, nx, ny, ex, ey);
-              const col = id === ID.portal_blue ? [255, 168, 76] : [96, 194, 255];
-              spawnFxParticle(ex, ey, (rand() - 0.5) * 1.5, (rand() - 0.5) * 1.5, col[0], col[1], col[2], 12, 2.5);
-              break;
-            }
-          }
-          break;
-        }
-        return true;
-      }
-
-      // --- SPECIAL WONDER ELEMENTS (Void, Black Hole, White Hole, Antimatter, Strange Matter, Stasis, Superconductor, Midas, Crystal, Gray Goo, Fairy Dust) ---
-      if (id === ID.void) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid !== 0 && nid !== ID.void && nid !== ID.wall && nid !== ID.black_hole && nid !== ID.white_hole) clearCell(nx, ny);
-        }
-        return true;
-      }
-
-      if (id === ID.black_hole) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid !== 0 && nid !== ID.black_hole && nid !== ID.wall && nid !== ID.void && nid !== ID.white_hole) clearCell(nx, ny);
-        }
-        for (let s = 0; s < 10; s++) {
-          const rx = randInt(25) - 12, ry = randInt(25) - 12;
-          if (rx === 0 && ry === 0) continue;
-          const px = x + rx, py = y + ry;
-          if (!inBounds(px, py)) continue;
-          const pi = py * w + px;
-          const pid = gridId[pi];
-          if (pid === 0 || elState[pid] === STATE.SOLID || pid === ID.human_head) continue;
-          const tx = px + (rx > 0 ? -1 : (rx < 0 ? 1 : 0));
-          const ty = py + (ry > 0 ? -1 : (ry < 0 ? 1 : 0));
-          if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(pi, ty * w + tx, px, py, tx, ty);
-        }
-        return true;
-      }
-
-      if (id === ID.white_hole) {
-        // Repels nearby loose cells radially & occasionally births starry matter!
-        for (let s = 0; s < 8; s++) {
-          const rx = randInt(21) - 10, ry = randInt(21) - 10;
-          if (rx === 0 && ry === 0) continue;
-          const px = x + rx, py = y + ry;
-          if (!inBounds(px, py)) continue;
-          const pi = py * w + px;
-          const pid = gridId[pi];
-          if (pid === 0 || elState[pid] === STATE.SOLID || pid === ID.human_head) continue;
-          const tx = px + (rx > 0 ? 1 : (rx < 0 ? -1 : 0));
-          const ty = py + (ry > 0 ? 1 : (ry < 0 ? -1 : 0));
-          if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(pi, ty * w + tx, px, py, tx, ty);
-        }
-        if (rand() < 0.04) {
-          const d = DIRS8[randInt(8)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny) && gridId[ny * w + nx] === 0) {
-            const gifts = [ID.star_dust, ID.glitter, ID.fairy_dust, ID.plasma, ID.spark];
-            setCell(nx, ny, gifts[randInt(gifts.length)]);
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.antimatter) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid !== 0 && nid !== ID.antimatter && nid !== ID.stasis) {
-            clearCell(x, y);
-            clearCell(nx, ny);
-            explode(x, y, 22, { heat: 2800, color: [252, 118, 240] });
-            return true;
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.strange_matter) {
-        if (rand() < 0.05) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid !== 0 && nid !== ID.strange_matter && nid !== ID.wall && nid !== ID.void && nid !== ID.stasis && nid !== ID.crystal) {
-              setCell(nx, ny, rand() < 0.65 ? ID.crystal : ID.strange_matter);
-              spawnFxParticle(nx, ny, 0, -0.8, 128, 244, 214, 12, 2);
-            }
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.stasis) {
-        // Freezes nearby cells in suspended animation!
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            if (dx === 0 && dy === 0) continue;
-            const nx = x + dx, ny = y + dy;
-            if (!inBounds(nx, ny)) continue;
-            const ni = ny * w + nx;
-            if (gridId[ni] !== 0 && gridId[ni] !== ID.stasis) {
-              gridUpdated[ni] = stepStamp;
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.superconductor) {
-        if (gridCharge[i] > 0) {
-          gridTemp[i] = -140;
-          // Quantum levitation: floats metallic powders right above!
-          for (let dy = 1; dy <= 6; dy++) {
-            const ny = y - dy;
-            if (ny < 1) break;
-            const ni = ny * w + x;
-            const nid = gridId[ni];
-            if (nid === ID.gold || nid === ID.silver || nid === ID.rust || nid === ID.uranium) {
-              if (dy < 4 && gridId[(ny - 1) * w + x] === 0) moveCell(ni, (ny - 1) * w + x, x, ny, x, ny - 1);
-              else gridUpdated[ni] = stepStamp;
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.midas) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4_DOWN[k][0], ny = y + CARD4_DOWN[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid !== 0 && nid !== ID.midas && nid !== ID.gold && nid !== ID.wall && nid !== ID.void && rand() < 0.25) {
-            setCell(nx, ny, ID.gold);
-            spawnFxParticle(nx, ny, 0, -0.7, 255, 218, 96, 12, 2);
-            if (rand() < 0.45) { clearCell(x, y); return true; }
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.crystal) {
-        if (gridLife[i] > 1 && rand() < 0.012) {
-          const boosted = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.sunlight) || hasNeighbor(x, y, ID.fairy_dust);
-          if (boosted || rand() < 0.16) {
-            const d = CRYSTAL_DIRS[randInt(5)];
-            const nx = x + d[0], ny = y + d[1];
-            if (inBounds(nx, ny) && (gridId[ny * w + nx] === 0 || gridId[ny * w + nx] === ID.water)) {
-              setCell(nx, ny, ID.crystal, gridLife[i] - 1);
-              gridPal[ny * w + nx] = gridPal[i];
-              gridLife[i]--;
-            }
-          }
-        }
-        return true;
-      }
-
-      if (id === ID.gray_goo) {
-        if (rand() < 0.045) {
-          const d = CARD4[randInt(4)];
-          const nx = x + d[0], ny = y + d[1];
-          if (inBounds(nx, ny)) {
-            const nid = gridId[ny * w + nx];
-            if (nid !== 0 && nid !== ID.gray_goo && !elAcidResist[nid]) setCell(nx, ny, ID.gray_goo);
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      if (id === ID.fairy_dust) {
-        for (let k = 0; k < 4; k++) {
-          const nx = x + CARD4_DOWN[k][0], ny = y + CARD4_DOWN[k][1];
-          if (!inBounds(nx, ny)) continue;
-          const nid = gridId[ny * w + nx];
-          if (nid === 0 || nid === ID.fairy_dust) continue;
-          let target = 0;
-          if (nid === ID.sand || nid === ID.wet_sand) target = ID.gold;
-          else if (nid === ID.rock || nid === ID.gravel) target = ID.crystal;
-          else if (nid === ID.dirt || nid === ID.mud) target = ID.flower;
-          else if (nid === ID.water) target = ID.bubble;
-          else if (nid === ID.snow || nid === ID.ice) target = ID.rainbow;
-          else if (nid === ID.charcoal || nid === ID.ash) target = ID.ember;
-          else if (nid === ID.wood) target = ID.leaf;
-          else if (nid === ID.copper) target = ID.oxidized_copper;
-          if (target) {
-            setCell(nx, ny, target);
-            clearCell(x, y);
-            spawnFxParticle(nx, ny, 0, -1, 255, 224, 152, 16, 2.5);
-            Audio.playPop(true);
-            return true;
-          }
-        }
-        stepPowder(x, y, i, id);
-        return true;
-      }
-
-      return false;
-    }
-
-    function detonateCluster(cx, cy) {
-      explode(cx, cy, 11, { heat: 950, color: [255, 162, 72] });
-      for (let k = 0; k < 7; k++) {
-        const ang = -Math.PI * 0.15 - rand() * Math.PI * 0.7;
-        const spd = 2.6 + rand() * 2.2;
-        spawnFlyingCell(cx, Math.max(1, cy - 2), Math.cos(ang) * spd, Math.sin(ang) * spd, ID.cluster_sub, 200, 0, 0, 0, 0);
-      }
-    }
-
-    function detonateThermobaric(cx, cy) {
-      // Stage 1: Fuel-air aerosol dispersal + blast
-      explode(cx, cy, 14, { heat: 1200, color: [255, 198, 112] });
-      // Stage 2: Massive delayed overpressure shockwave!
-      pendingBlasts.push({
-        cx, cy, delay: 9, radius: 24,
-        opts: { heat: 1700, color: [255, 142, 58] }
-      });
-    }
-
-    function detonateNuke(cx, cy) {
-      explode(cx, cy, 32, { heat: 3200, nuclear: true, color: [212, 255, 186] });
-      pendingBlasts.push({
-        cx, cy, delay: 7, radius: 28,
-        opts: { pureShock: true, nuclear: true, color: [240, 252, 255] }
-      });
     }
 
     // -----------------------------------------------------------------------
     // Living Person (`human` + `human_head`)
     // -----------------------------------------------------------------------
     function stepHuman(x, y, i) {
-      const hasHead = y > 0 && gridId[(y - 1) * w + x] === ID.human_head;
-      const headI = hasHead ? (y - 1) * w + x : -1;
+      const hasHead = y > 0 && gridId[i - w] === ID.human_head;
+      const headI = hasHead ? i - w : -1;
 
       function moveHuman(tx, ty) {
         const ti = ty * w + tx;
+        const tId = gridId[ti];
+        const passT = tId === 0 || tId === ID.water || tId === ID.scaffold || (tId === ID.e_wall && gridCharge[ti] > 0);
         if (hasHead) {
           if (ty <= 0) return false;
-          const thi = (ty - 1) * w + tx;
-          if (thi !== i && gridId[thi] !== 0 && gridId[thi] !== ID.water && gridId[thi] !== ID.human_head) return false;
-          if (ti !== headI && gridId[ti] !== 0 && gridId[ti] !== ID.water) return false;
+          const thi = ti - w;
+          const thId = gridId[thi];
+          const passH = thi === i || thId === 0 || thId === ID.water || thId === ID.human_head || thId === ID.scaffold;
+          if (!passH || (ti !== headI && !passT)) return false;
 
           const hPal = gridPal[headI], hTemp = gridTemp[headI];
           const bPal = gridPal[i], bTemp = gridTemp[i], bMeta = gridMeta[i], bVar = gridVar[i];
-          const oldBodyWasWater = gridId[ti] === ID.water;
-          const oldHeadWasWater = gridId[thi] === ID.water;
+          const restoreB = (tId === ID.water || tId === ID.scaffold) ? tId : 0;
+          const restoreH = (thId === ID.water || thId === ID.scaffold) ? thId : 0;
 
           clearCell(x, y);
           clearCell(x, y - 1);
-          if (oldBodyWasWater) setCell(x, y, ID.water);
-          if (oldHeadWasWater) setCell(x, y - 1, ID.water);
+          if (restoreB) setCell(x, y, restoreB);
+          if (restoreH) setCell(x, y - 1, restoreH);
 
           gridId[ti] = ID.human;
           gridPal[ti] = bPal; gridTemp[ti] = bTemp; gridMeta[ti] = bMeta; gridVar[ti] = bVar;
@@ -4353,11 +2873,12 @@ window.DorvimEngine = (function () {
           gridUpdated[thi] = stepStamp; wake(tx, ty - 1);
           return true;
         }
-        if (gridId[ti] === 0) { moveCell(i, ti, x, y, tx, ty); return true; }
+        if (tId === 0) { moveCell(i, ti, x, y, tx, ty); return true; }
         return false;
       }
 
-      const hot = gridTemp[i] > 55 || hasNeighbor(x, y, ID.fire) || hasNeighbor(x, y, ID.lava) || hasNeighbor(x, y, ID.acid) || hasNeighbor(x, y, ID.radiation);
+      const hot = gridTemp[i] > 55 || hasNeighbor(x, y, ID.fire) || hasNeighbor(x, y, ID.lava) ||
+        hasNeighbor(x, y, ID.acid) || hasNeighbor(x, y, ID.radiation) || hasNeighbor(x, y, ID.purple_fire);
       if (gridTemp[i] > 175) {
         if (hasHead) setCell(x, y - 1, ID.fire);
         setCell(x, y, ID.fire);
@@ -4365,8 +2886,8 @@ window.DorvimEngine = (function () {
       }
 
       for (let k = 0; k < 4; k++) {
-        const fx = x + CARD4[k][0], fy = y + CARD4[k][1];
-        if (inBounds(fx, fy) && elEdible[gridId[fy * w + fx]] && rand() < 0.08) {
+        const fx = x + DX4[k], fy = y + DY4[k];
+        if (fx >= 0 && fx < w && fy >= 0 && fy < h && elEdible[gridId[fy * w + fx]] && rand() < 0.08) {
           const spicy = gridId[fy * w + fx] === ID.pepper;
           clearCell(fx, fy);
           spawnFxParticle(x, y - 1, 0, -1.1, spicy ? 255 : 250, spicy ? 92 : 218, spicy ? 64 : 118, 16, 2.5);
@@ -4380,7 +2901,7 @@ window.DorvimEngine = (function () {
       if (inWater) {
         if (rand() < 0.45 && y > 1 && moveHuman(x, y - 1)) return true;
         const dir = gridMeta[i] === 2 ? -1 : 1;
-        if (inBounds(x + dir, y) && moveHuman(x + dir, y)) return true;
+        if (x + dir >= 0 && x + dir < w && moveHuman(x + dir, y)) return true;
         gridMeta[i] = dir === 1 ? 2 : 1;
         return true;
       }
@@ -4388,15 +2909,12 @@ window.DorvimEngine = (function () {
       if (zeroG) {
         if (rand() < 0.14) {
           const nx = x + randInt(3) - 1, ny = y + randInt(3) - 1;
-          if (inBounds(nx, ny)) moveHuman(nx, ny);
+          if (nx >= 0 && nx < w && ny > 0 && ny < h) moveHuman(nx, ny);
         }
         return true;
       }
 
-      if (y < h - 1 && gridId[(y + 1) * w + x] === 0) {
-        moveHuman(x, y + 1);
-        return true;
-      }
+      if (y < h - 1 && gridId[i + w] === 0) { moveHuman(x, y + 1); return true; }
 
       if (!hot && rand() < 0.62) return true;
       let dir = gridMeta[i] === 2 ? -1 : 1;
@@ -4404,7 +2922,7 @@ window.DorvimEngine = (function () {
       gridMeta[i] = dir === 1 ? 1 : 2;
 
       const nx = x + dir;
-      if (inBounds(nx, y)) {
+      if (nx >= 0 && nx < w) {
         if (moveHuman(nx, y)) return true;
         if (y > 1 && moveHuman(nx, y - 1)) return true;
       }
@@ -4413,10 +2931,2297 @@ window.DorvimEngine = (function () {
     }
 
     // -----------------------------------------------------------------------
+    // O(1) SPECIAL HANDLER DISPATCH TABLE (Zero 80-if chain overhead!)
+    // -----------------------------------------------------------------------
+    const specialFn = new Array(N_ELEMS);
+
+    // Fire / Blue Fire / Purple Fire / Cold Fire
+    function fnFire(x, y, i, id) {
+      const isCold = id === ID.cold_fire;
+      const isBlue = id === ID.blue_fire;
+      const isPurple = id === ID.purple_fire;
+      if (gridLife[i] <= 1) {
+        if (!isCold && rand() < (isBlue ? 0.12 : 0.28)) setCell(x, y, ID.smoke);
+        else if (isCold && rand() < 0.22) setCell(x, y, ID.mist);
+        else clearCell(x, y);
+        return true;
+      }
+      gridLife[i]--;
+      gridTemp[i] = isCold ? Math.min(gridTemp[i], -125) : Math.max(gridTemp[i], isBlue ? 1050 : (isPurple ? 920 : 540));
+      if (!isCold && rand() < 0.006) Audio.playCrackle();
+
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (nid === 0) continue;
+
+        if (isCold) {
+          gridTemp[ni] -= 32;
+          wake(nx, ny);
+          if (nid === ID.fire || nid === ID.blue_fire || nid === ID.purple_fire) { clearCell(nx, ny); clearCell(x, y); return true; }
+          continue;
+        }
+
+        gridTemp[ni] += isBlue ? 48 : 24;
+        wake(nx, ny);
+
+        // Oxygen feeds fire into super-hot roaring blue flames!
+        if (nid === ID.oxygen) {
+          clearCell(nx, ny);
+          setCell(x, y, ID.blue_fire);
+          gridLife[i] = 36;
+          return true;
+        }
+        if (nid === ID.liquid_oxygen) {
+          clearCell(nx, ny);
+          explode(nx, ny, 7, { heat: 1600, color: [132, 208, 255] });
+          return true;
+        }
+        if (nid === ID.hydrogen) { explode(nx, ny, 10, { heat: 1350, color: [152, 208, 255] }); return true; }
+        if (nid === ID.propane) { explode(nx, ny, 9, { heat: 1200, color: [156, 212, 255] }); return true; }
+        if (nid === ID.gasoline) { explode(nx, ny, 7, { heat: 1100, color: [255, 178, 72] }); return true; }
+        if (nid === ID.sawdust && ny > 0 && gridId[ni - w] === 0 && rand() < 0.35) {
+          // Airborne sawdust dust explosion!
+          explode(nx, ny, 6, { heat: 950, color: [255, 186, 86] });
+          return true;
+        }
+        if (nid === ID.thermite) { gridTemp[ni] = 2400; continue; }
+
+        const flam = elFlammable[nid];
+        if (flam > 0 && rand() < flam * (isBlue ? 0.22 : 0.14)) {
+          if (nid === ID.tnt) { explode(nx, ny, 15); return true; }
+          if (nid === ID.bomb) { explode(nx, ny, 11); return true; }
+          if (nid === ID.cluster_bomb) { detonateCluster(nx, ny); return true; }
+          if (nid === ID.thermobaric) { detonateThermobaric(nx, ny); return true; }
+          if (nid === ID.flashbang) { clearCell(nx, ny); detonateFlashbang(nx, ny); return true; }
+          if (nid === ID.smoke_bomb) { gridMeta[ni] = 1; gridLife[ni] = 95; continue; }
+          if (nid === ID.nuke) { detonateNuke(nx, ny); return true; }
+          if (nid === ID.nitro) { explode(nx, ny, 16, { heat: 1200 }); return true; }
+          if (nid === ID.gunpowder) { explode(nx, ny, 5, { heat: 700 }); return true; }
+          if (nid === ID.methane) { explode(nx, ny, 8, { heat: 850 }); return true; }
+          if (nid === ID.firework) { gridMeta[ni] = 1; gridTemp[ni] = 300; continue; }
+          if (nid === ID.sparkler) { gridMeta[ni] = 1; continue; }
+          setCell(nx, ny, elBurnIntoId[nid] || id);
+          gridTemp[ni] = isBlue ? 950 : 480;
+        }
+      }
+
+      const wx = getWindX(x, y);
+      const dx = (wx > 0.2 || wx < -0.2) && rand() < Math.min(0.88, Math.abs(wx) * 0.45)
+        ? (wx > 0 ? 1 : -1) : (randInt(3) - 1);
+      const ny = y - 1;
+      const nx = x + dx;
+      if (nx >= 0 && nx < w && ny >= 0 && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+      else if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) moveCell(i, y * w + nx, x, y, nx, y);
+      return true;
+    }
+    specialFn[ID.fire] = fnFire;
+    specialFn[ID.blue_fire] = fnFire;
+    specialFn[ID.purple_fire] = fnFire;
+    specialFn[ID.cold_fire] = fnFire;
+
+    specialFn[ID.torch] = function (x, y, i) {
+      gridTemp[i] = 195;
+      if (y > 0 && gridId[i - w] === 0 && rand() < 0.3) {
+        setCell(x, y - 1, ID.fire);
+        gridLife[i - w] = 8 + randInt(9);
+        gridTemp[i - w] = 320;
+      }
+      return true;
+    };
+
+    specialFn[ID.sparkler] = function (x, y, i) {
+      if (gridMeta[i] === 1 || gridTemp[i] >= 170 || gridCharge[i] > 0) {
+        gridMeta[i] = 1;
+        gridTemp[i] = 480;
+        if (rand() < 0.35) {
+          const ang = rand() * Math.PI * 2;
+          spawnFxParticle(x, y, Math.cos(ang) * 2.4, Math.sin(ang) * 2.4 - 0.6, 255, 224, 128, 14, 2.5);
+          Audio.playCrackle();
+        }
+        // Ignite touching sparklers slowly
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === ID.sparkler && rand() < 0.06) {
+            gridMeta[ny * w + nx] = 1;
+          }
+        }
+        if (rand() < 0.04) clearCell(x, y);
+      }
+      return true;
+    };
+
+    specialFn[ID.ember] = function (x, y, i, id) {
+      gridTemp[i] = Math.max(gridTemp[i], 380);
+      if (gridLife[i] <= 1) { setCell(x, y, rand() < 0.65 ? ID.ash : ID.charcoal); return true; }
+      gridLife[i]--;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (nid === ID.fuse && rand() < 0.35) { setCell(nx, ny, ID.ember); gridLife[ni] = 18; }
+        else if (nid === ID.tnt) { explode(nx, ny, 15); return true; }
+        else if (nid === ID.bomb) { explode(nx, ny, 11); return true; }
+        else if (nid === ID.nitro) { explode(nx, ny, 16); return true; }
+        else if (nid === ID.gunpowder && rand() < 0.45) { explode(nx, ny, 5, { heat: 720 }); return true; }
+        else if (nid === ID.methane && rand() < 0.5) { explode(nx, ny, 8, { heat: 850 }); return true; }
+        else if (nid === ID.hydrogen && rand() < 0.6) { explode(nx, ny, 10, { color: [152, 208, 255] }); return true; }
+      }
+      if (rand() < 0.09 && y > 0 && gridId[i - w] === 0) {
+        setCell(x, y - 1, ID.fire);
+        gridLife[i - w] = 10 + randInt(12);
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    // Chemistry Specials: Thermite, Sodium, Potassium, Magnesium, Quicklime, Phosphorus, Mentos, Cooking Oil, Water Electrolysis
+    specialFn[ID.thermite] = function (x, y, i, id) {
+      if (gridTemp[i] >= 420 || gridCharge[i] > 0) {
+        gridTemp[i] = 2500;
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4_D[k], ny = y + DY4_D[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx;
+          const nid = gridId[ni];
+          if (nid !== 0 && elBlastResist[nid] < 0.99) {
+            gridTemp[ni] += 420;
+            wake(nx, ny);
+            if ((nid === ID.iron || nid === ID.steel || nid === ID.copper || nid === ID.rock || nid === ID.concrete) && rand() < 0.22) {
+              setCell(nx, ny, ID.molten_metal); gridTemp[ni] = 2200;
+            }
+          }
+        }
+        if (rand() < 0.35) spawnFxParticle(x, y, (rand() - 0.5) * 2.2, -1.6 - rand() * 1.4, 255, 236, 178, 12, 2.5);
+        if (rand() < 0.14) { setCell(x, y, ID.molten_metal); gridTemp[i] = 2300; return true; }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.sodium] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.water || nid === ID.salt_water || nid === ID.heavy_water || nid === ID.ice || nid === ID.snow) {
+          clearCell(x, y);
+          explode(x, y, 7, { heat: 1200, color: [255, 224, 118] });
+          return true;
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.potassium] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.water || nid === ID.salt_water || nid === ID.heavy_water || nid === ID.ice || nid === ID.snow) {
+          clearCell(x, y);
+          explode(x, y, 10, { heat: 1450, color: [224, 132, 255], fireId: ID.purple_fire });
+          notifyDiscover(ID.purple_fire);
+          return true;
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.magnesium] = function (x, y, i, id) {
+      if (gridTemp[i] >= 340 || gridCharge[i] > 0) {
+        gridTemp[i] = 2200;
+        spawnFxParticle(x, y, (rand() - 0.5) * 3.2, -1.5 - rand() * 2.2, 255, 255, 245, 14, 3);
+        if (rand() < 0.08) Audio.playCrackle();
+        // Burns even underwater! Water splits into hydrogen + blinding light!
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx;
+          gridTemp[ni] += 180;
+          if (gridId[ni] === ID.water && rand() < 0.16) setCell(nx, ny, ID.hydrogen);
+          else if (gridId[ni] === ID.magnesium && rand() < 0.35) gridTemp[ni] = 1200;
+        }
+        if (rand() < 0.09) { setCell(x, y, ID.ash); return true; }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.quicklime] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        if (gridId[ni] === ID.water || gridId[ni] === ID.salt_water) {
+          gridTemp[i] = 290;
+          gridTemp[ni] = 190;
+          setCell(nx, ny, ID.steam);
+          setCell(x, y, ID.clay);
+          Audio.playSizzle();
+          return true;
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.phosphorus] = function (x, y, i, id) {
+      if (hasNeighbor(x, y, 0) && rand() < 0.045) {
+        gridTemp[i] = 650;
+        if (y > 0 && gridId[i - w] === 0) setCell(x, y - 1, rand() < 0.5 ? ID.fire : ID.smoke);
+        if (rand() < 0.25) { setCell(x, y, ID.ember); return true; }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    // MENTOS + SODA = EPIC FOAMING GEYSER!!
+    specialFn[ID.mentos] = function (x, y, i, id) {
+      let hitSoda = false;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        if (gridId[ni] === ID.soda) {
+          hitSoda = true;
+          clearCell(nx, ny);
+          const jetId = rand() < 0.65 ? ID.foam : ID.soda;
+          spawnFlyingCell(nx, Math.max(1, ny - 1), (rand() - 0.5) * 1.4, -3.8 - rand() * 3.2, jetId, 20, 0, 0, 260, 0);
+          notifyDiscover(ID.foam);
+        }
+      }
+      if (hitSoda) {
+        if (Audio.playFizz) Audio.playFizz();
+        else Audio.playSizzle();
+        addWind(x, y - 2, (rand() - 0.5) * 0.8, -3.5, 8, true);
+        if (rand() < 0.08) { transformCell(i, ID.foam, false); return true; }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    // COOKING OIL: Deep-frying + REAL Grease Fire Explosion when hitting Water!
+    specialFn[ID.cooking_oil] = function (x, y, i, id) {
+      const t = gridTemp[i];
+      if (t > 130) {
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx;
+          const nid = gridId[ni];
+          if (nid === ID.potato && rand() < 0.14) { transformCell(ni, ID.fries, true); Audio.playSizzle(); }
+          else if (nid === ID.dough && rand() < 0.14) { transformCell(ni, ID.donut, true); Audio.playSizzle(); }
+          else if (nid === ID.egg && rand() < 0.18) { transformCell(ni, ID.fried_egg, true); Audio.playSizzle(); }
+          else if (nid === ID.meat && rand() < 0.14) { transformCell(ni, ID.cooked_meat, true); Audio.playSizzle(); }
+          else if (nid === ID.bacon && rand() < 0.16) { transformCell(ni, ID.cooked_bacon, true); Audio.playSizzle(); }
+          else if (t > 240 && (nid === ID.water || nid === ID.ice || nid === ID.snow)) {
+            // GREASE FIRE STEAM-FLASH ERUPTION!!
+            clearCell(nx, ny);
+            clearCell(x, y);
+            explode(x, y, 8, { heat: 1150, color: [255, 168, 52] });
+            for (let f = 0; f < 5; f++) {
+              spawnFlyingCell(x, Math.max(1, y - 1), (rand() - 0.5) * 3.5, -2.5 - rand() * 2.5, ID.fire, 700, 0, 0, 32, 0);
+            }
+            return true;
+          }
+        }
+      }
+      stepLiquid(x, y, i, id);
+      return true;
+    };
+
+    // Water & Salt Water Electrolysis (Electricity splits water into H2 + O2!)
+    function fnWaterElectrolysis(x, y, i, id) {
+      if (gridCharge[i] >= 3) {
+        const rate = id === ID.salt_water ? 0.08 : 0.038;
+        if (rand() < rate) {
+          const outGas = rand() < 0.66 ? ID.hydrogen : ID.oxygen;
+          transformCell(i, outGas, false);
+          if (Audio.playFizz) Audio.playFizz();
+          return true;
+        }
+      }
+      stepLiquid(x, y, i, id);
+      return true;
+    }
+    specialFn[ID.water] = fnWaterElectrolysis;
+    specialFn[ID.salt_water] = fnWaterElectrolysis;
+
+    // Primordial Soup: sparks/electricity spawn life!
+    specialFn[ID.primordial_soup] = function (x, y, i, id) {
+      if (gridCharge[i] > 0 && rand() < 0.12) {
+        const lifeChoices = [ID.algae, ID.bacteria, ID.worm, ID.fish, ID.seed, ID.jellyfish];
+        transformCell(i, lifeChoices[randInt(lifeChoices.length)], false);
+        notifyDiscover(ID.algae);
+        spawnFxParticle(x, y, 0, -1, 134, 248, 188, 16, 2.5);
+        return true;
+      }
+      stepLiquid(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.dry_ice] = function (x, y, i) {
+      gridTemp[i] = Math.min(gridTemp[i], -78);
+      if (rand() < 0.04) {
+        const k = randInt(4);
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const ni = ny * w + nx;
+          if (gridId[ni] === 0) { setCell(nx, ny, ID.co2); gridTemp[ni] = -20; }
+          else { gridTemp[ni] -= 14; wake(nx, ny); }
+        }
+        if (rand() < 0.025) { setCell(x, y, ID.co2); return true; }
+      }
+      return true;
+    };
+
+    // Short-lived & reactive gases
+    function fnGasLifetime(x, y, i, id) {
+      if (id === ID.star_dust) {
+        gridLife[i] = (gridLife[i] + 1) % 120;
+        if (rand() < 0.25) stepGas(x, y, i, id);
+        return true;
+      }
+      if (id === ID.neon_gas) {
+        if (gridCharge[i] > 0) gridLife[i] = 20;
+        else if (gridLife[i] > 0) gridLife[i]--;
+        stepGas(x, y, i, id);
+        return true;
+      }
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+
+      if ((id === ID.poison_gas || id === ID.chlorine) && rand() < 0.06) {
+        const nx = x + randInt(3) - 1, ny = y + randInt(3) - 1;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (nid === ID.grass || nid === ID.leaf || nid === ID.flower || nid === ID.moss) setCell(nx, ny, ID.ash);
+        }
+      }
+      if (id === ID.spore && y < h - 1) {
+        const below = gridId[i + w];
+        if ((below === ID.dirt || below === ID.wood || below === ID.mud) && rand() < 0.14) {
+          setCell(x, y, ID.mushroom); return true;
+        }
+      }
+      if (id === ID.aurora) {
+        if (rand() < 0.4) {
+          const nx = x + (rand() < 0.65 ? 1 : -1);
+          const ny = y + (y > h * 0.35 ? -1 : (rand() < 0.2 ? (rand() < 0.5 ? -1 : 1) : 0));
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+        }
+        return true;
+      }
+      stepGas(x, y, i, id);
+      return true;
+    }
+    [ID.smoke, ID.mist, ID.fog, ID.poison_gas, ID.chlorine, ID.co2, ID.hydrogen, ID.helium,
+     ID.oxygen, ID.propane, ID.neon_gas, ID.rainbow, ID.aurora, ID.spore, ID.star_dust].forEach(gid => {
+      specialFn[gid] = fnGasLifetime;
+    });
+
+    specialFn[ID.tornado] = function (x, y, i) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      const dir = gridMeta[i] === 2 ? -1 : 1;
+      if ((tickCount + x) % 2 === 0) {
+        addWind(x, y, dir * 2.8, -3.4, 14, false);
+        addWind(x - 6, y, 2.6, -2.2, 10, true);
+        addWind(x + 6, y, -2.6, -2.2, 10, true);
+      }
+      for (let s = 0; s < 5; s++) {
+        const rx = randInt(17) - 8, ry = randInt(17) - 8;
+        const px = x + rx, py = y + ry;
+        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+        const pi = py * w + px;
+        const pid = gridId[pi];
+        if (pid !== 0 && pid !== ID.tornado && (elState[pid] === STATE.POWDER || elState[pid] === STATE.LIQUID) && rand() < 0.22) {
+          const tmp = gridTemp[pi], pal = gridPal[pi], v = gridVar[pi];
+          clearCell(px, py);
+          spawnFlyingCell(px, py, -rx * 0.35 + dir * 1.4, -2.2 - rand() * 1.4, pid, tmp, pal, v, 0, 0);
+        }
+      }
+      if (rand() < 0.22) {
+        const nx = x + dir;
+        if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) moveCell(i, y * w + nx, x, y, nx, y);
+        else gridMeta[i] = dir === 1 ? 2 : 1;
+      }
+      return true;
+    };
+
+    specialFn[ID.bubble] = function (x, y, i, id) {
+      if (gridLife[i] <= 1 || gridTemp[i] > 55) {
+        clearCell(x, y);
+        if (gridTemp[i] > 55) Audio.playPop(true);
+        return true;
+      }
+      gridLife[i]--;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.fire || nid === ID.lava || nid === ID.cactus || nid === ID.crystal || nid === ID.iron) {
+          clearCell(x, y); Audio.playPop(true); return true;
+        }
+      }
+      stepGas(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.balloon] = function (x, y, i) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.fire || nid === ID.lava || nid === ID.cactus || nid === ID.crystal ||
+            nid === ID.laser_beam || nid === ID.spark || nid === ID.iron) {
+          const pal = elPalettes[ID.balloon];
+          const col = pal[gridPal[i] % pal.length];
+          clearCell(x, y); Audio.playPop(true);
+          for (let p = 0; p < 7; p++) {
+            const ang = rand() * Math.PI * 2;
+            spawnFxParticle(x, y, Math.cos(ang) * 1.8, Math.sin(ang) * 1.8, col[0], col[1], col[2], 14, 2.5);
+          }
+          return true;
+        }
+      }
+      const wx = getWindX(x, y);
+      const dx = (wx > 0.25 || wx < -0.25) ? (wx > 0 ? 1 : -1) : (rand() < 0.28 ? (rand() < 0.5 ? -1 : 1) : 0);
+      const dy = zeroG ? (rand() < 0.12 ? (rand() < 0.5 ? -1 : 1) : 0) : (rand() < 0.65 ? -1 : 0);
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+      return true;
+    };
+
+    function fnCloud(x, y, i, id) {
+      const wx = getWindX(x, y);
+      const driftForce = (wx > 0.15 || wx < -0.15) ? wx * 0.45 : 0.15;
+      if (rand() < Math.min(0.88, Math.abs(driftForce))) {
+        const nx = x + (driftForce >= 0 ? 1 : -1);
+        if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) { moveCell(i, y * w + nx, x, y, nx, y); return true; }
+        else if (nx >= w && gridId[y * w] === 0) { moveCell(i, y * w, x, y, 0, y); return true; }
+        else if (nx < 0 && gridId[y * w + w - 1] === 0) { moveCell(i, y * w + w - 1, x, y, w - 1, y); return true; }
+      }
+      if (id === ID.cloud && y < h - 1 && gridId[i + w] === ID.steam) {
+        clearCell(x, y + 1); setCell(x, y, ID.rain_cloud); return true;
+      }
+      if (y < h - 1 && gridId[i + w] === 0) {
+        if (id === ID.cloud && rand() < 0.0016) setCell(x, y + 1, ID.water);
+        else if (id === ID.rain_cloud && rand() < 0.015) setCell(x, y + 1, ID.water);
+        else if (id === ID.snow_cloud && rand() < 0.013) setCell(x, y + 1, ID.snow);
+        else if (id === ID.acid_cloud && rand() < 0.012) setCell(x, y + 1, ID.acid);
+        else if (id === ID.ash_cloud && rand() < 0.014) setCell(x, y + 1, rand() < 0.14 ? ID.ember : ID.ash);
+        else if (id === ID.hail_cloud && rand() < 0.009) spawnFlyingCell(x, y + 1, (rand() - 0.5) * 0.6 + wx * 0.3, 2.2, ID.ice_chunk, -12, 0, 0, 0, 0);
+        else if (id === ID.storm_cloud) {
+          if (rand() < 0.022) setCell(x, y + 1, ID.water);
+          else if (rand() < 0.00055) strikeLightning(x, y + 1);
+        }
+      }
+      return true;
+    }
+    [ID.cloud, ID.rain_cloud, ID.storm_cloud, ID.snow_cloud, ID.acid_cloud, ID.ash_cloud, ID.hail_cloud].forEach(cid => {
+      specialFn[cid] = fnCloud;
+    });
+
+    specialFn[ID.steam] = function (x, y, i, id) {
+      if (y <= 3) {
+        if (rand() < 0.04) setCell(x, y, ID.cloud);
+        else if (rand() < 0.18) clearCell(x, y);
+        return true;
+      }
+      stepGas(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.sunlight] = function (x, y, i) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      const ny = y + 1, nx = x + (rand() < 0.25 ? 1 : 0);
+      if (nx < w && ny < h) {
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (nid === 0) moveCell(i, ni, x, y, nx, ny);
+        else if (nid === ID.solar_panel) { gridCharge[ni] = 4; wake(nx, ny); clearCell(x, y); }
+        else if (nid === ID.water || nid === ID.mist) transformCell(i, ID.rainbow, false);
+        else if (nid === ID.seed) { setCell(nx, ny, rand() < 0.4 ? ID.flower : ID.grass); clearCell(x, y); }
+        else if (nid === ID.glass || nid === ID.stained_glass || nid === ID.reinforced_glass || nid === ID.diamond) {
+          if (ny + 1 < h && gridId[(ny + 1) * w + nx] === 0) moveCell(i, (ny + 1) * w + nx, x, y, nx, ny + 1);
+        } else {
+          gridTemp[ni] = Math.min(85, gridTemp[ni] + 1.5); wake(nx, ny); clearCell(x, y);
+        }
+      } else clearCell(x, y);
+      return true;
+    };
+
+    specialFn[ID.spark] = function (x, y, i) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (nid === 0) continue;
+        if (elConduct[nid] > 0 && gridCharge[ni] === 0) { gridCharge[ni] = 4; wake(nx, ny); }
+        else if (nid === ID.methane || nid === ID.gunpowder || nid === ID.gasoline || nid === ID.propane) { explode(nx, ny, 7); return true; }
+        else if (nid === ID.hydrogen) { explode(nx, ny, 10, { color: [152, 208, 255] }); return true; }
+        else if (nid === ID.tnt) { explode(nx, ny, 15); return true; }
+        else if (nid === ID.c4) { explode(nx, ny, 20); return true; }
+        else if (nid === ID.nitro) { explode(nx, ny, 16); return true; }
+        else if (nid === ID.bomb) { explode(nx, ny, 11); return true; }
+        else if (nid === ID.flashbang) { clearCell(nx, ny); detonateFlashbang(nx, ny); return true; }
+        else if (nid === ID.nuke) { detonateNuke(nx, ny); return true; }
+      }
+      const nx = x + randInt(3) - 1, ny = y + randInt(3) - 1;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+      return true;
+    };
+
+    specialFn[ID.plasma] = function (x, y, i, id) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      gridTemp[i] = 2400;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (nid !== 0 && elBlastResist[nid] < 0.95) {
+          gridTemp[ni] += 260; wake(nx, ny);
+          if (rand() < 0.14) setCell(nx, ny, ID.fire);
+        }
+      }
+      stepGas(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.fireball] = function (x, y, i) {
+      const dirX = gridMeta[i] === 2 ? -1 : 1;
+      const nx = x + dirX, ny = y + (gridLife[i] < 100 && rand() < 0.35 ? 1 : 0);
+      gridLife[i]--;
+      if (nx < 0 || nx >= w || ny < 0 || ny >= h || gridLife[i] <= 0) { clearCell(x, y); return true; }
+      const nid = gridId[ny * w + nx];
+      if (nid === 0 || elState[nid] === STATE.GAS || nid === ID.fire) {
+        moveCell(i, ny * w + nx, x, y, nx, ny);
+        setCell(x, y, ID.fire);
+        spawnFxParticle(x, y, -dirX * 0.6, -0.5, 255, 168, 72, 10, 3);
+      } else {
+        clearCell(x, y);
+        explode(x, y, 8, { heat: 1200, color: [255, 146, 56] });
+      }
+      return true;
+    };
+
+    specialFn[ID.tungsten] = function (x, y, i) {
+      if (gridCharge[i] > 0) {
+        gridTemp[i] = Math.min(2600, gridTemp[i] + 120);
+        gridLife[i] = 22;
+      } else if (gridLife[i] > 0) {
+        gridLife[i]--;
+      }
+      return true;
+    };
+
+    specialFn[ID.tesla] = function (x, y, i) {
+      if ((tickCount + x + y) % 14 === 0) {
+        const range = gridCharge[i] > 0 ? 26 : 18;
+        for (let tries = 0; tries < 10; tries++) {
+          const tx = x + randInt(range * 2 + 1) - range;
+          const ty = y + randInt(range * 2 + 1) - range;
+          if (tx < 0 || tx >= w || ty < 0 || ty >= h || (tx === x && ty === y)) continue;
+          const ti = ty * w + tx;
+          const tid = gridId[ti];
+          if (tid !== 0 && elConduct[tid] > 0.35 && tid !== ID.tesla) {
+            gridCharge[ti] = 4; wake(tx, ty);
+            for (let s = 1; s < 8; s++) {
+              const u = s / 8;
+              spawnFxParticle(x + (tx - x) * u + (rand() - 0.5) * 1.6, y + (ty - y) * u + (rand() - 0.5) * 1.6, 0, 0, 178, 224, 255, 6, 2.5);
+            }
+            Audio.playZap(false);
+            break;
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.solar_panel] = function (x, y, i) {
+      if ((tickCount + x) % 12 === 0 && viewMode !== VIEW_NIGHT) {
+        let lit = hasNeighbor(x, y, ID.sunlight) || hasNeighbor(x, y, ID.lamp) || hasNeighbor(x, y, ID.fire);
+        if (!lit) {
+          lit = true;
+          for (let sy = y - 1; sy >= 0; sy -= 3) {
+            const sid = gridId[sy * w + x];
+            if (sid !== 0 && sid !== ID.glass && sid !== ID.stained_glass && sid !== ID.reinforced_glass && elState[sid] !== STATE.GAS) {
+              lit = false; break;
+            }
+          }
+        }
+        if (lit) { gridCharge[i] = 4; gridLife[i] = 18; }
+      } else if (gridLife[i] > 0) gridLife[i]--;
+      return true;
+    };
+
+    specialFn[ID.microwave] = function (x, y, i) {
+      if ((gridCharge[i] > 0 || tickCount % 4 === 0) && tickCount % 2 === 0) {
+        for (let step = 1; step < 36 && x + step < w; step++) {
+          const bx = x + step;
+          const bi = y * w + bx;
+          const bid = gridId[bi];
+          if (bid === 0 || bid === ID.glass || bid === ID.plastic || elState[bid] === STATE.GAS) continue;
+          if (elConduct[bid] > 0.7) {
+            if (rand() < 0.25 && bx > 0 && gridId[bi - 1] === 0) setCell(bx - 1, y, ID.spark);
+            break;
+          }
+          if (bid === ID.water || elEdible[bid] || bid === ID.popcorn_kernel) {
+            gridTemp[bi] += 18; wake(bx, y);
+            if (rand() < 0.15) spawnFxParticle(bx, y, 0, -0.5, 224, 152, 255, 8, 2);
+          } else break;
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.acid] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4_D[k], ny = y + DY4_D[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (nid !== 0 && !elAcidResist[nid] && nid !== ID.oxidized_copper && nid !== ID.limestone &&
+            nid !== ID.bleach && nid !== ID.lye && nid !== ID.ammonia && nid !== ID.baking_soda && nid !== ID.zinc && rand() < 0.085) {
+          setCell(nx, ny, rand() < 0.45 ? ID.poison_gas : 0);
+          if (rand() < 0.65) { clearCell(x, y); Audio.playSizzle(); return true; }
+          Audio.playSizzle();
+          break;
+        }
+      }
+      stepLiquid(x, y, i, id);
+      return true;
+    };
+
+    function fnCryoLiquid(x, y, i, id) {
+      const targetT = id === ID.liquid_helium ? -265 : (id === ID.liquid_nitrogen ? -175 : -160);
+      gridTemp[i] = Math.min(gridTemp[i], targetT);
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        if (gridId[ni] !== 0) { gridTemp[ni] -= (id === ID.liquid_helium ? 45 : 30); wake(nx, ny); }
+      }
+      if (rand() < 0.009) { setCell(x, y, id === ID.liquid_helium ? ID.helium : (id === ID.liquid_oxygen ? ID.oxygen : ID.mist)); return true; }
+      stepLiquid(x, y, i, id);
+      return true;
+    }
+    specialFn[ID.liquid_nitrogen] = fnCryoLiquid;
+    specialFn[ID.liquid_oxygen] = fnCryoLiquid;
+    specialFn[ID.liquid_helium] = fnCryoLiquid;
+
+    specialFn[ID.popcorn_kernel] = function (x, y, i, id) {
+      if (gridTemp[i] >= 132) {
+        Audio.playPop(true);
+        clearCell(x, y);
+        spawnFlyingCell(x, y - 1, (rand() - 0.5) * 2.2, -2.6 - rand() * 1.6, ID.popcorn, 95, randInt(3), 0, 0, 0);
+        spawnFxParticle(x, y, (rand() - 0.5) * 1.5, -2.4, 250, 240, 200, 12, 2.5);
+        notifyDiscover(ID.popcorn);
+        return true;
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    // Seeds, Saplings, Carnivorous Plant
+    function fnSeed(x, y, i, id) {
+      if (y < h - 1) {
+        const below = gridId[i + w];
+        if (below === ID.dirt || below === ID.mud || below === ID.moss || below === ID.grass) {
+          const wet = below === ID.mud || hasNeighbor(x, y, ID.water);
+          if (rand() < (wet ? 0.09 : 0.01)) {
+            setCell(x, y, id === ID.pollen || rand() < 0.32 ? ID.flower : ID.grass);
+            return true;
+          }
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    }
+    specialFn[ID.seed] = fnSeed;
+    specialFn[ID.pollen] = fnSeed;
+
+    specialFn[ID.life_seed] = function (x, y, i, id) {
+      if (y < h - 1 && gridId[i + w] !== 0) {
+        setCell(x, y, ID.sapling);
+        for (let dx = -6; dx <= 6; dx++) {
+          const gx = x + dx;
+          if (gx < 0 || gx >= w) continue;
+          if (gridId[y * w + gx] === 0 && rand() < 0.6) setCell(gx, y, rand() < 0.45 ? ID.flower : ID.grass);
+          if (y > 4 && gridId[(y - 4) * w + gx] === 0 && rand() < 0.14) setCell(gx, y - 4, rand() < 0.5 ? ID.firefly : ID.butterfly);
+        }
+        Audio.playChime();
+        return true;
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.sapling] = function (x, y, i, id) {
+      const dirMode = gridMeta[i];
+      if (dirMode === 0) {
+        const below = y < h - 1 ? gridId[i + w] : 0;
+        if (below === ID.dirt || below === ID.mud || below === ID.grass || below === ID.moss) gridMeta[i] = 1;
+        else { stepPowder(x, y, i, id); return true; }
+      }
+      const budget = gridLife[i];
+      if (budget <= 1) {
+        setCell(x, y, ID.leaf);
+        const rad = 3 + randInt(2);
+        for (let dy = -rad; dy <= 1; dy++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            if (dx * dx + dy * dy > rad * rad + 1) continue;
+            const lx = x + dx, ly = y + dy;
+            if (lx >= 0 && lx < w && ly >= 0 && ly < h && gridId[ly * w + lx] === 0 && rand() < 0.84) setCell(lx, ly, ID.leaf);
+          }
+        }
+        if (y + 2 < h && gridId[(y + 2) * w + x] === 0 && rand() < 0.45) setCell(x, y + 2, ID.berry);
+        return true;
+      }
+      if (rand() < 0.16) {
+        let dx = 0;
+        if (dirMode === 2) dx = rand() < 0.65 ? -1 : 0;
+        else if (dirMode === 3) dx = rand() < 0.65 ? 1 : 0;
+        else if (rand() < 0.24) dx = rand() < 0.5 ? -1 : 1;
+
+        const nx = x + dx, ny = y - 1;
+        setCell(x, y, ID.wood);
+        if (nx >= 0 && nx < w && ny >= 0 && (gridId[ny * w + nx] === 0 || gridId[ny * w + nx] === ID.leaf)) {
+          setCell(nx, ny, ID.sapling, dirMode || 1);
+          gridLife[ny * w + nx] = budget - 1;
+          if (budget > 5 && budget < 14 && (dirMode === 1 || dirMode === 0) && rand() < 0.28) {
+            const bx = x + (rand() < 0.5 ? -1 : 1);
+            if (bx >= 0 && bx < w && gridId[ny * w + bx] === 0) {
+              setCell(bx, ny, ID.sapling, bx < x ? 2 : 3);
+              gridLife[ny * w + bx] = Math.max(4, (budget * 0.55) | 0);
+            }
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.carnivorous_plant] = function (x, y, i) {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nid = gridId[ny * w + nx];
+          if (nid === ID.bee || nid === ID.ant || nid === ID.butterfly || nid === ID.firefly || nid === ID.spider || nid === ID.termite) {
+            clearCell(nx, ny);
+            Audio.playPop(true);
+            spawnFxParticle(x, y, 0, -0.8, 224, 92, 108, 12, 2.5);
+            return true;
+          }
+        }
+      }
+      return true;
+    };
+
+    // Creatures!
+    specialFn[ID.human] = stepHuman;
+    specialFn[ID.human_head] = function (x, y, i) {
+      if (y >= h - 1 || gridId[i + w] !== ID.human) {
+        if (!zeroG && y < h - 1 && gridId[i + w] === 0) moveCell(i, i + w, x, y, x, y + 1);
+        else if (rand() < 0.08) clearCell(x, y);
+      }
+      return true;
+    };
+
+    // Cat: hunts mice & fish, leaps obstacles, hates water!
+    specialFn[ID.cat] = function (x, y, i) {
+      if (rand() < 0.35) return true;
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      // Leap out of water!
+      if (hasNeighbor(x, y, ID.water) && y > 2 && gridId[i - w * 2] === 0) {
+        moveCell(i, i - w * 2, x, y, x, y - 2);
+        Audio.playBounce();
+        return true;
+      }
+      // Look for mouse or fish nearby
+      for (let sx = -8; sx <= 8; sx += 2) {
+        const px = x + sx;
+        if (px >= 0 && px < w) {
+          const pid = gridId[y * w + px];
+          if (pid === ID.mouse || pid === ID.fish) {
+            if (Math.abs(sx) <= 2) { clearCell(px, y); Audio.playPop(true); spawnFxParticle(px, y, 0, -1, 245, 206, 118, 12, 2); return true; }
+            dir = sx > 0 ? 1 : -1;
+            break;
+          }
+        }
+      }
+      if (rand() < 0.05) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w) {
+        const ni = y * w + nx;
+        if (gridId[ni] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, ni, x, y, nx, y); }
+        else if (y > 1 && gridId[(y - 1) * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1); }
+        else gridMeta[i] = dir === 1 ? 2 : 1;
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    // Mouse: seeks cheese/bread/seeds, flees cats!
+    specialFn[ID.mouse] = function (x, y, i) {
+      if (rand() < 0.25) return true;
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      for (let sx = -7; sx <= 7; sx++) {
+        const px = x + sx;
+        if (px < 0 || px >= w || sx === 0) continue;
+        const pid = gridId[y * w + px];
+        if (pid === ID.cat) { dir = sx > 0 ? -1 : 1; break; }
+        if (pid === ID.cheese || pid === ID.bread || pid === ID.seed) {
+          if (Math.abs(sx) === 1) { clearCell(px, y); Audio.playPop(true); return true; }
+          dir = sx > 0 ? 1 : -1;
+        }
+      }
+      if (rand() < 0.06) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w) {
+        if (gridId[y * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, y * w + nx, x, y, nx, y); }
+        else if (y > 0 && gridId[(y - 1) * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1); }
+        else gridMeta[i] = dir === 1 ? 2 : 1;
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    // Chicken: pecks seeds/bugs & lays eggs!
+    specialFn[ID.chicken] = function (x, y, i) {
+      if (rand() < 0.42) return true;
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (nid === ID.seed || nid === ID.wheat || nid === ID.worm || nid === ID.ant) {
+            clearCell(nx, ny);
+            gridLife[i] = Math.min(200, gridLife[i] + 50);
+            Audio.playChirp();
+            break;
+          }
+        }
+      }
+      // Lay an egg when fed!
+      if (gridLife[i] >= 50 && rand() < 0.04 && y > 0 && gridId[i - w] === 0) {
+        setCell(x, y - 1, ID.egg);
+        gridLife[i] -= 50;
+        Audio.playPop(true);
+      }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (rand() < 0.06) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, y * w + nx, x, y, nx, y); }
+      else if (nx >= 0 && nx < w && y > 0 && gridId[(y - 1) * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1); }
+      else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.shark] = function (x, y, i) {
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      const inWater = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.salt_water);
+      if (!inWater) {
+        if (!zeroG && y < h - 1 && gridId[i + w] === 0) moveCell(i, i + w, x, y, x, y + 1);
+        else if (rand() < 0.16 && y > 0 && gridId[i - w] === 0) moveCell(i, i - w, x, y, x, y - 1);
+        return true;
+      }
+      // Hunt fish!
+      for (let k = 0; k < 4; k++) {
+        const fx = x + DX4[k], fy = y + DY4[k];
+        if (fx >= 0 && fx < w && fy >= 0 && fy < h && gridId[fy * w + fx] === ID.fish) {
+          setCell(fx, fy, ID.water);
+          spawnFxParticle(fx, fy, 0, -0.6, 232, 108, 98, 12, 2.5);
+          Audio.playPop(false);
+          break;
+        }
+      }
+      if (rand() < 0.03) dir = -dir;
+      const dy = rand() < 0.16 ? (rand() < 0.5 ? -1 : 1) : 0;
+      const nx = x + dir, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.water || nid === ID.salt_water) {
+          gridMeta[i] = dir === 1 ? 1 : 2;
+          swapCells(i, ny * w + nx, x, y, nx, ny);
+          return true;
+        }
+      }
+      gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.jellyfish] = function (x, y, i) {
+      gridLife[i] = (gridLife[i] + 1) % 60;
+      if (rand() < 0.52) return true;
+      const inWater = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.salt_water);
+      if (!inWater) {
+        if (!zeroG && y < h - 1 && gridId[i + w] === 0) moveCell(i, i + w, x, y, x, y + 1);
+        return true;
+      }
+      // Gentle electric pulse occasionally!
+      if (gridLife[i] === 0 && rand() < 0.18) {
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && elConduct[gridId[ny * w + nx]] > 0) gridCharge[ny * w + nx] = 2;
+        }
+      }
+      const dy = gridLife[i] < 24 ? -1 : (rand() < 0.5 ? 1 : 0);
+      const dx = rand() < 0.35 ? (rand() < 0.5 ? -1 : 1) : 0;
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.water || nid === ID.salt_water) swapCells(i, ny * w + nx, x, y, nx, ny);
+      }
+      return true;
+    };
+
+    specialFn[ID.termite] = function (x, y, i) {
+      if (rand() < 0.34) return true;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && (gridId[ny * w + nx] === ID.wood || gridId[ny * w + nx] === ID.bamboo || gridId[ny * w + nx] === ID.paper) && rand() < 0.28) {
+          setCell(nx, ny, ID.sawdust);
+          moveCell(i, ny * w + nx, x, y, nx, ny);
+          setCell(x, y, ID.sawdust);
+          return true;
+        }
+      }
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (rand() < 0.08) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, y * w + nx, x, y, nx, y); }
+      else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.slug] = function (x, y, i) {
+      if (rand() < 0.72) return true;
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (rand() < 0.08) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) {
+        gridMeta[i] = dir === 1 ? 1 : 2;
+        moveCell(i, y * w + nx, x, y, nx, y);
+        if (rand() < 0.14) setCell(x, y, ID.slime);
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.bacteria] = function (x, y, i, id) {
+      if (rand() < 0.03) {
+        const k = randInt(4);
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (elEdible[nid] || nid === ID.mud) setCell(nx, ny, ID.bacteria);
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.bird] = function (x, y, i) {
+      if (rand() < 0.35) return true;
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      const below = y < h - 1 ? gridId[i + w] : 0;
+      if ((below === ID.leaf || below === ID.wood) && rand() < 0.92) {
+        if (rand() < 0.004) Audio.playChirp();
+        return true;
+      }
+      if (rand() < 0.0012) Audio.playChirp();
+      for (let k = 0; k < 4; k++) {
+        const fx = x + DX4[k], fy = y + DY4[k];
+        if (fx >= 0 && fx < w && fy >= 0 && fy < h && (gridId[fy * w + fx] === ID.berry || gridId[fy * w + fx] === ID.seed)) {
+          clearCell(fx, fy); spawnFxParticle(fx, fy, 0, -0.7, 250, 224, 140, 12, 2); Audio.playChirp(); break;
+        }
+      }
+      if (rand() < 0.04) dir = -dir;
+      const dy = y > h * 0.55 ? -1 : (y < 8 ? 1 : (rand() < 0.45 ? (rand() < 0.5 ? -1 : 1) : 0));
+      const nx = x + dir, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) {
+        gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, ny * w + nx, x, y, nx, ny);
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.butterfly] = function (x, y, i) {
+      if (rand() < 0.42) return true;
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (hasNeighbor(x, y, ID.flower) && rand() < 0.04 && y < h - 1 && gridId[i + w] === 0) setCell(x, y + 1, ID.pollen);
+      if (rand() < 0.08) dir = -dir;
+      const wx = getWindX(x, y);
+      const dx = (wx > 1.0 || wx < -1.0) ? (wx > 0 ? 1 : -1) : dir;
+      const dy = rand() < 0.55 ? (rand() < 0.5 ? -1 : 1) : 0;
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) {
+        gridMeta[i] = dx >= 0 ? 1 : 2; moveCell(i, ny * w + nx, x, y, nx, ny);
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.duck] = function (x, y, i) {
+      if (rand() < 0.46) return true;
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (y > 0 && (gridId[i - w] === ID.water || gridId[i - w] === ID.salt_water)) {
+        swapCells(i, i - w, x, y, x, y - 1); return true;
+      }
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      // Surf water current!
+      if (y < h - 1 && elState[gridId[i + w]] === STATE.LIQUID && gridVx[i + w] !== 0) {
+        dir = gridVx[i + w] > 0 ? 1 : -1;
+      } else if (rand() < 0.04) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) {
+        gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, y * w + nx, x, y, nx, y);
+      } else if (nx >= 0 && nx < w && gridId[y * w + nx] === ID.water && y > 0 && gridId[(y - 1) * w + nx] === 0) {
+        gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1);
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.frog] = function (x, y, i) {
+      for (let k = 0; k < 4; k++) {
+        const bx = x + DX4[k], by = y + DY4[k];
+        if (bx >= 0 && bx < w && by >= 0 && by < h) {
+          const bid = gridId[by * w + bx];
+          if (bid === ID.ant || bid === ID.bee || bid === ID.firefly || bid === ID.butterfly) {
+            clearCell(bx, by); Audio.playPop(true); break;
+          }
+        }
+      }
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      if (rand() < 0.035) {
+        const dir = rand() < 0.5 ? -1 : 1;
+        const tx = x + dir * (2 + randInt(3)), ty = y - (2 + randInt(3));
+        if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) {
+          moveCell(i, ty * w + tx, x, y, tx, ty); Audio.playBounce();
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.turtle] = function (x, y, i) {
+      if (rand() < 0.68) return true;
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      const inW = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.salt_water);
+      if (!inW && !zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      if (rand() < 0.05) dir = -dir;
+      const nx = x + dir, ny = inW && rand() < 0.25 ? y + (rand() < 0.5 ? -1 : 1) : y;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+        const ni = ny * w + nx;
+        if (gridId[ni] === 0 || gridId[ni] === ID.water || gridId[ni] === ID.salt_water) {
+          gridMeta[i] = dir === 1 ? 1 : 2; swapCells(i, ni, x, y, nx, ny);
+        } else gridMeta[i] = dir === 1 ? 2 : 1;
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.crab] = function (x, y, i) {
+      if (rand() < 0.45) return true;
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (rand() < 0.06) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w) {
+        const ni = y * w + nx;
+        if (gridId[ni] === 0 || gridId[ni] === ID.water) { gridMeta[i] = dir === 1 ? 1 : 2; swapCells(i, ni, x, y, nx, y); }
+        else if (y > 0 && gridId[(y - 1) * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1); }
+        else gridMeta[i] = dir === 1 ? 2 : 1;
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.fish] = function (x, y, i) {
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      const inWater = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.salt_water);
+      if (!inWater) {
+        if (!zeroG && y < h - 1 && gridId[i + w] === 0) moveCell(i, i + w, x, y, x, y + 1);
+        else if (rand() < 0.14 && y > 0 && gridId[i - w] === 0) moveCell(i, i - w, x, y, x, y - 1);
+        return true;
+      }
+      if (rand() < 0.04) dir = -dir;
+      const dy = rand() < 0.18 ? (rand() < 0.5 ? -1 : 1) : 0;
+      const nx = x + dir, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.algae) { setCell(nx, ny, ID.water); spawnFxParticle(nx, ny, 0, -0.5, 160, 235, 175, 12, 2); }
+        else if (nid === ID.water || nid === ID.salt_water) { gridMeta[i] = dir === 1 ? 1 : 2; swapCells(i, ny * w + nx, x, y, nx, ny); return true; }
+      }
+      gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.bee] = function (x, y, i) {
+      if (rand() < 0.45) return true;
+      let dx = randInt(3) - 1, dy = randInt(3) - 1;
+      let found = false;
+      for (let sy = -5; sy <= 5 && !found; sy += 2) {
+        for (let sx = -5; sx <= 5; sx += 2) {
+          const fx = x + sx, fy = y + sy;
+          if (fx >= 0 && fx < w && fy >= 0 && fy < h && (gridId[fy * w + fx] === ID.flower || gridId[fy * w + fx] === ID.sunflower)) {
+            dx = sx === 0 ? 0 : (sx > 0 ? 1 : -1);
+            dy = sy === 0 ? 0 : (sy > 0 ? 1 : -1);
+            found = true; break;
+          }
+        }
+      }
+      if (hasNeighbor(x, y, ID.flower) || hasNeighbor(x, y, ID.sunflower)) {
+        if (rand() < 0.04 && y < h - 1 && gridId[i + w] === 0) {
+          setCell(x, y + 1, rand() < 0.25 ? ID.honeycomb : ID.honey);
+          spawnFxParticle(x, y, 0, -0.6, 245, 198, 72, 14, 2);
+        }
+      }
+      if (hasWind) {
+        const wx = getWindX(x, y);
+        if (wx > 1.2 || wx < -1.2) dx = wx > 0 ? 1 : -1;
+      }
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+      return true;
+    };
+
+    specialFn[ID.firefly] = function (x, y, i) {
+      gridLife[i] = (gridLife[i] + 1) % 120;
+      if (rand() < 0.55) return true;
+      const wx = getWindX(x, y);
+      const dx = (wx > 0.8 || wx < -0.8) ? (wx > 0 ? 1 : -1) : (randInt(3) - 1);
+      const dy = rand() < 0.5 ? (Math.sin(gridLife[i] * 0.15) >= 0 ? -1 : 1) : 0;
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+      return true;
+    };
+
+    specialFn[ID.spider] = function (x, y, i) {
+      if (rand() < 0.45) return true;
+      for (let k = 0; k < 4; k++) {
+        const bx = x + DX4[k], by = y + DY4[k];
+        if (bx >= 0 && bx < w && by >= 0 && by < h) {
+          const bid = gridId[by * w + bx];
+          if (bid === ID.ant || bid === ID.bee || bid === ID.butterfly || bid === ID.firefly) {
+            clearCell(bx, by); Audio.playPop(true); break;
+          }
+        }
+      }
+      const k = randInt(4);
+      const nx = x + DX4[k], ny = y + DY4[k];
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && (gridId[ny * w + nx] === 0 || gridId[ny * w + nx] === ID.web)) {
+        const hadSolid = hasNeighbor(nx, ny, ID.wood) || hasNeighbor(nx, ny, ID.brick) ||
+          hasNeighbor(nx, ny, ID.rock) || hasNeighbor(nx, ny, ID.web) || hasNeighbor(nx, ny, ID.wall) || hasNeighbor(nx, ny, ID.leaf);
+        if (hadSolid || ny > y) {
+          const spinWeb = gridId[ny * w + nx] === 0 && rand() < 0.16;
+          moveCell(i, ny * w + nx, x, y, nx, ny);
+          if (spinWeb) setCell(x, y, ID.web);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.snail] = function (x, y, i) {
+      if (rand() < 0.8) return true;
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      if (rand() < 0.06) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w) {
+        const ni = y * w + nx;
+        if (gridId[ni] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, ni, x, y, nx, y); if (rand() < 0.15) setCell(x, y, ID.slime); }
+        else if (gridId[ni] === ID.moss || gridId[ni] === ID.leaf) clearCell(nx, y);
+        else if (y > 0 && gridId[(y - 1) * w + nx] === 0) moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1);
+        else gridMeta[i] = dir === 1 ? 2 : 1;
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.ant] = function (x, y, i) {
+      if (rand() < 0.3) return true;
+      let dir = gridMeta[i] === 2 ? -1 : 1;
+      for (let k = 0; k < 4; k++) {
+        const fx = x + DX4[k], fy = y + DY4[k];
+        if (fx >= 0 && fx < w && fy >= 0 && fy < h && elEdible[gridId[fy * w + fx]] && rand() < 0.12) {
+          clearCell(fx, fy); spawnFxParticle(fx, fy, 0, -0.5, 245, 224, 168, 10, 2); break;
+        }
+      }
+      const supported = (y >= h - 1 || gridId[i + w] !== 0) || (x > 0 && gridId[i - 1] !== 0) || (x < w - 1 && gridId[i + 1] !== 0);
+      if (!zeroG && !supported && y < h - 1 && gridId[i + w] === 0) { moveCell(i, i + w, x, y, x, y + 1); return true; }
+      if (rand() < 0.05) dir = -dir;
+      const nx = x + dir;
+      if (nx >= 0 && nx < w) {
+        const ni = y * w + nx;
+        if (gridId[ni] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, ni, x, y, nx, y); }
+        else if ((gridId[ni] === ID.dirt || gridId[ni] === ID.sand) && rand() < 0.18) { gridMeta[i] = dir === 1 ? 1 : 2; clearCell(nx, y); moveCell(i, ni, x, y, nx, y); }
+        else if (y > 0 && gridId[(y - 1) * w + nx] === 0) { gridMeta[i] = dir === 1 ? 1 : 2; moveCell(i, (y - 1) * w + nx, x, y, nx, y - 1); }
+        else gridMeta[i] = dir === 1 ? 2 : 1;
+      } else gridMeta[i] = dir === 1 ? 2 : 1;
+      return true;
+    };
+
+    specialFn[ID.worm] = function (x, y, i, id) {
+      if (rand() < 0.6) return true;
+      const k = randInt(4);
+      const nx = x + DX4[k], ny = y + DY4[k];
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+        const nid = gridId[ny * w + nx];
+        if (nid === ID.dirt || nid === ID.mud) { swapCells(i, ny * w + nx, x, y, nx, ny); return true; }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.virus] = function (x, y, i, id) {
+      if (rand() < 0.07) {
+        const k = randInt(4);
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (nid !== 0 && nid !== ID.virus && elOrganic[nid]) setCell(nx, ny, ID.virus);
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    // Explosives & Fireworks
+    specialFn[ID.firework] = function (x, y, i) {
+      if (gridLife[i] <= 1 || y <= 3) { const pal = gridPal[i]; clearCell(x, y); burstFirework(x, y, pal); return true; }
+      gridLife[i]--;
+      const dx = rand() < 0.28 ? (rand() < 0.5 ? -1 : 1) : 0;
+      const ny = y - 1, nx = Math.max(0, Math.min(w - 1, x + dx));
+      if (ny >= 0 && (gridId[ny * w + nx] === 0 || elState[gridId[ny * w + nx]] === STATE.GAS)) {
+        moveCell(i, ny * w + nx, x, y, nx, ny);
+        if (rand() < 0.65) { setCell(x, y, ID.ember); gridLife[y * w + x] = 8 + randInt(8); }
+      } else { const pal = gridPal[i]; clearCell(x, y); burstFirework(x, y, pal); }
+      return true;
+    };
+
+    specialFn[ID.firework_spark] = function (x, y, i, id) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      if (rand() < 0.55) stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.meteor] = function (x, y, i) {
+      const dirX = gridMeta[i] === 2 ? -1 : 1;
+      const nx = x + dirX, ny = y + 1;
+      if (nx < 0 || nx >= w || ny >= h) { clearCell(x, y); return true; }
+      const nid = gridId[ny * w + nx];
+      if (nid === 0 || elState[nid] === STATE.GAS || nid === ID.fire) {
+        moveCell(i, ny * w + nx, x, y, nx, ny);
+        setCell(x, y, rand() < 0.6 ? ID.fire : ID.smoke);
+        spawnFxParticle(x, y, -dirX * 0.8, -0.8, 255, 164, 72, 14, 3);
+      } else {
+        clearCell(x, y);
+        explode(x, y, 16, { heat: 1650, lava: true, color: [255, 138, 56] });
+      }
+      return true;
+    };
+
+    function fnBomb(x, y, i, id) {
+      if (gridCharge[i] > 0 || gridTemp[i] >= 165) {
+        clearCell(x, y);
+        if (id === ID.cluster_bomb) detonateCluster(x, y);
+        else if (id === ID.flashbang) detonateFlashbang(x, y);
+        else explode(x, y, id === ID.cluster_sub ? 8 : 12);
+        return true;
+      }
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) {
+        gridMeta[i] = Math.min(20, gridMeta[i] + 1);
+        stepPowder(x, y, i, id);
+      } else {
+        if (gridMeta[i] >= 4) {
+          clearCell(x, y);
+          if (id === ID.cluster_bomb) detonateCluster(x, y);
+          else if (id === ID.flashbang) detonateFlashbang(x, y);
+          else explode(x, y, id === ID.cluster_sub ? 8 : 12);
+          return true;
+        }
+        gridMeta[i] = 0;
+        if (zeroG) stepZeroGDrift(x, y, i, id);
+      }
+      return true;
+    }
+    specialFn[ID.bomb] = fnBomb;
+    specialFn[ID.cluster_bomb] = fnBomb;
+    specialFn[ID.cluster_sub] = fnBomb;
+    specialFn[ID.flashbang] = fnBomb;
+
+    specialFn[ID.smoke_bomb] = function (x, y, i, id) {
+      if (gridMeta[i] === 1 || gridCharge[i] > 0 || gridTemp[i] >= 155) {
+        if (gridMeta[i] === 0) { gridMeta[i] = 1; gridLife[i] = 95; Audio.playSizzle(); }
+        gridLife[i]--;
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0 && rand() < 0.55) {
+            setCell(nx, ny, rand() < 0.2 ? ID.mist : ID.smoke);
+          }
+        }
+        if (gridLife[i] <= 1) clearCell(x, y);
+        return true;
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.tnt] = function (x, y, i) { if (gridCharge[i] > 0 || gridTemp[i] >= 185) { clearCell(x, y); explode(x, y, 16); } return true; };
+    specialFn[ID.c4] = function (x, y, i) { if (gridCharge[i] > 0 || gridTemp[i] >= 620) { clearCell(x, y); explode(x, y, 21, { heat: 1300, color: [255, 222, 142] }); } return true; };
+    specialFn[ID.thermobaric] = function (x, y, i) { if (gridCharge[i] > 0 || gridTemp[i] >= 165) { clearCell(x, y); detonateThermobaric(x, y); } return true; };
+    specialFn[ID.nuke] = function (x, y, i) { if (gridCharge[i] > 0 || gridTemp[i] >= 190) { clearCell(x, y); detonateNuke(x, y); } return true; };
+
+    specialFn[ID.nitro] = function (x, y, i, id) {
+      if (gridCharge[i] > 0 || gridTemp[i] >= 115) { clearCell(x, y); explode(x, y, 16, { heat: 1200, color: [255, 232, 128] }); return true; }
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) {
+        gridMeta[i] = Math.min(20, gridMeta[i] + 1);
+        stepLiquid(x, y, i, id);
+      } else {
+        if (gridMeta[i] >= 5) { clearCell(x, y); explode(x, y, 16, { heat: 1200, color: [255, 232, 128] }); return true; }
+        gridMeta[i] = 0;
+        stepLiquid(x, y, i, id);
+      }
+      return true;
+    };
+
+    specialFn[ID.landmine] = function (x, y, i) {
+      if (gridCharge[i] > 0 || gridTemp[i] >= 200) { clearCell(x, y); explode(x, y, 13); return true; }
+      if (y > 0) {
+        const above = gridId[i - w];
+        if (above !== 0 && above !== ID.landmine && elState[above] !== STATE.GAS && elState[above] !== STATE.SOLID) {
+          clearCell(x, y); explode(x, y, 13, { heat: 1000 }); return true;
+        }
+      }
+      return true;
+    };
+
+    // Nuclear Fission Core
+    specialFn[ID.fuel_rod] = function (x, y, i) {
+      if (rand() < 0.0055) {
+        const dir = randInt(8);
+        const nx = x + DX8[dir], ny = y + DY8[dir];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (nid === 0) setCell(nx, ny, ID.neutron, dir);
+          else if (nid === ID.water || nid === ID.heavy_water || nid === ID.coolant) {
+            gridTemp[ny * w + nx] += 26;
+            gridCharge[ny * w + nx] = 3;
+            wake(nx, ny);
+            const nx2 = nx + DX8[dir], ny2 = ny + DY8[dir];
+            if (nx2 >= 0 && nx2 < w && ny2 >= 0 && ny2 < h && gridId[ny2 * w + nx2] === 0) setCell(nx2, ny2, ID.neutron, dir | 8);
+          }
+        }
+      }
+      const cooled = hasNeighbor(x, y, ID.water) || hasNeighbor(x, y, ID.heavy_water) || hasNeighbor(x, y, ID.coolant);
+      if (cooled) {
+        if (gridTemp[i] < 240) gridTemp[i] += 8.5;
+        if (rand() < 0.08) gridLife[i] = 20;
+        else if (gridLife[i] > 0) gridLife[i]--;
+        if (gridTemp[i] > 105 && rand() < 0.008) {
+          let lastFluidY = -1;
+          for (let up = 1; up <= 28 && y - up > 1; up++) {
+            const uy = y - up;
+            const uid = gridId[uy * w + x];
+            if (uid === ID.water || uid === ID.heavy_water) lastFluidY = uy;
+            else if (uid === 0 && lastFluidY !== -1) { setCell(x, lastFluidY, ID.steam); gridTemp[lastFluidY * w + x] = 152; break; }
+            else if (uid !== ID.fuel_rod) break;
+          }
+        }
+      } else {
+        if (!hasNeighbor(x, y, ID.control_rod)) gridTemp[i] += 3.2;
+        if (gridLife[i] > 0) gridLife[i]--;
+      }
+      if (gridTemp[i] >= 1450) {
+        transformCell(i, ID.corium, false);
+        gridTemp[i] = 2250;
+        if (rand() < 0.12) explode(x, y, 12, { heat: 1600, nuclear: true, color: [152, 248, 138] });
+      }
+      return true;
+    };
+
+    function fnRadioactivePowder(x, y, i, id) {
+      const isPu = id === ID.plutonium;
+      gridTemp[i] = Math.max(gridTemp[i], isPu ? 68 : 45);
+      if (rand() < (isPu ? 0.009 : 0.004)) {
+        const dir = randInt(8);
+        const nx = x + DX8[dir], ny = y + DY8[dir];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) setCell(nx, ny, ID.neutron, dir);
+      }
+      if (isPu && rand() < 0.005) {
+        const dir = randInt(8);
+        const nx = x + DX8[dir], ny = y + DY8[dir];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) setCell(nx, ny, ID.radiation, dir);
+      }
+      if (gridTemp[i] > (isPu ? 920 : 1080)) {
+        if (isPu || gridTemp[i] > 1280) { clearCell(x, y); explode(x, y, isPu ? 23 : 18, { heat: 2100, nuclear: true, color: [148, 250, 138] }); }
+        else transformCell(i, ID.corium, false);
+        return true;
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    }
+    specialFn[ID.uranium] = fnRadioactivePowder;
+    specialFn[ID.plutonium] = fnRadioactivePowder;
+
+    specialFn[ID.corium] = function (x, y, i, id) {
+      gridTemp[i] = Math.max(gridTemp[i], 2100);
+      if (y < h - 1 && rand() < 0.035) {
+        const bi = i + w, bid = gridId[bi];
+        if (bid !== 0 && bid !== ID.corium && bid !== ID.wall && bid !== ID.titanium && bid !== ID.void && bid !== ID.black_hole) {
+          gridTemp[bi] += 480; wake(x, y + 1);
+          if (elBlastResist[bid] < 0.94 && rand() < 0.18) setCell(x, y + 1, ID.lava);
+        }
+      }
+      if (rand() < 0.015) {
+        const dir = randInt(8);
+        const nx = x + DX8[dir], ny = y + DY8[dir];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) setCell(nx, ny, rand() < 0.5 ? ID.neutron : ID.radiation, dir);
+      }
+      stepLiquid(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.neutron] = function (x, y, i) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      const isThermal = (gridMeta[i] & 8) !== 0;
+      const d = gridMeta[i] & 7;
+      const nx = x + DX8[d], ny = y + DY8[d];
+      if (nx < 0 || nx >= w || ny < 0 || ny >= h) { clearCell(x, y); return true; }
+      const ni = ny * w + nx, nid = gridId[ni];
+
+      if (nid === 0) moveCell(i, ni, x, y, nx, ny);
+      else if (nid === ID.control_rod || nid === ID.lead || nid === ID.wall) clearCell(x, y);
+      else if (nid === ID.fuel_rod) {
+        if (rand() < (isThermal ? 0.86 : 0.34)) {
+          const tRod = gridTemp[ni];
+          gridTemp[ni] = Math.min(2000, tRod + (isThermal ? 78 : 52));
+          gridLife[ni] = 24; wake(nx, ny);
+          spawnFxParticle(nx, ny, 0, 0, 102, 214, 255, 10, 2.8);
+          if (rand() < 0.08 && Audio.playGeiger) Audio.playGeiger();
+          clearCell(x, y);
+          const emitN = tRod > 620 ? 1 : (rand() < 0.62 ? 2 : 1);
+          for (let k = 0; k < emitN; k++) {
+            const nd = randInt(8);
+            const ox = nx + DX8[nd], oy = ny + DY8[nd];
+            if (ox >= 0 && ox < w && oy >= 0 && oy < h && gridId[oy * w + ox] === 0) setCell(ox, oy, ID.neutron, nd);
+          }
+        } else gridMeta[i] = (gridMeta[i] + 3) & 7;
+      } else if (nid === ID.uranium || nid === ID.plutonium) {
+        const isPu = nid === ID.plutonium;
+        gridTemp[ni] += isPu ? 240 : 165; wake(nx, ny);
+        spawnFxParticle(nx, ny, 0, 0, 148, 248, 136, 10, 3);
+        clearCell(x, y);
+        for (let k = 0; k < (isPu ? 3 : 2); k++) {
+          const nd = randInt(8);
+          const ox = nx + DX8[nd], oy = ny + DY8[nd];
+          if (ox >= 0 && ox < w && oy >= 0 && oy < h && gridId[oy * w + ox] === 0) setCell(ox, oy, ID.neutron, nd);
+        }
+      } else if (nid === ID.water || nid === ID.heavy_water || nid === ID.coolant) {
+        gridTemp[ni] += nid === ID.heavy_water ? 24 : (nid === ID.coolant ? 18 : 28);
+        gridCharge[ni] = 3; wake(nx, ny);
+        const tx = nx + DX8[d], ty = ny + DY8[d];
+        if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) { gridMeta[i] |= 8; moveCell(i, ty * w + tx, x, y, tx, ty); }
+        else if (rand() < 0.45) clearCell(x, y);
+        else gridMeta[i] = ((gridMeta[i] + 2) & 7) | 8;
+      } else if (nid === ID.graphite) {
+        gridTemp[ni] += 10; wake(nx, ny);
+        const tx = nx + DX8[d], ty = ny + DY8[d];
+        if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) { gridMeta[i] |= 8; moveCell(i, ty * w + tx, x, y, tx, ty); }
+        else gridMeta[i] = ((gridMeta[i] + 3) & 7) | 8;
+      } else if (elRadBlock[nid] > 0 && rand() < elRadBlock[nid]) clearCell(x, y);
+      else gridMeta[i] = (gridMeta[i] + 3) & 7;
+      return true;
+    };
+
+    specialFn[ID.radiation] = function (x, y, i) {
+      if (gridLife[i] <= 1) { clearCell(x, y); return true; }
+      gridLife[i]--;
+      const d = gridMeta[i] & 7;
+      const nx = x + DX8[d], ny = y + DY8[d];
+      if (nx < 0 || nx >= w || ny < 0 || ny >= h) { clearCell(x, y); return true; }
+      const ni = ny * w + nx, nid = gridId[ni];
+      if (nid === 0) moveCell(i, ni, x, y, nx, ny);
+      else if (elRadBlock[nid] >= 0.8 || rand() < elRadBlock[nid]) clearCell(x, y);
+      else {
+        gridTemp[ni] += 8; wake(nx, ny);
+        if (elOrganic[nid] && rand() < 0.14) setCell(nx, ny, ID.ash);
+        const tx = nx + DX8[d], ty = ny + DY8[d];
+        if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) moveCell(i, ty * w + tx, x, y, tx, ty);
+        else clearCell(x, y);
+      }
+      return true;
+    };
+
+    // Machines & Logic Gates (NEW: Diode, Inverter, Pressure Plate, E-Wall, Wi-Fi, Water Wheel, Wind Turbine, Sprinkler, Crusher!)
+    specialFn[ID.diode] = function (x, y, i) {
+      // One-way conductor: only transmits charge from left to right!
+      if (gridCharge[i] === 4 && x < w - 1) {
+        const ri = i + 1;
+        if (gridId[ri] !== 0 && elConduct[gridId[ri]] > 0 && gridCharge[ri] === 0) {
+          gridCharge[ri] = 4; wake(x + 1, y);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.inverter] = function (x, y, i) {
+      // NOT Gate: if no neighbor is currently charged, emit charge every 12 ticks!
+      if ((tickCount + x + y) % 12 === 0) {
+        let inputHigh = gridCharge[i] > 0;
+        if (!inputHigh) {
+          for (let k = 0; k < 4; k++) {
+            const nx = x + DX4[k], ny = y + DY4[k];
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] !== ID.inverter && gridCharge[ny * w + nx] > 0) {
+              inputHigh = true; break;
+            }
+          }
+        }
+        if (!inputHigh) {
+          gridLife[i] = 10;
+          if (x < w - 1 && elConduct[gridId[i + 1]] > 0 && gridCharge[i + 1] === 0) {
+            gridCharge[i + 1] = 4; wake(x + 1, y);
+          }
+        } else {
+          gridLife[i] = 0;
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.pressure_plate] = function (x, y, i) {
+      if (y > 0) {
+        const aid = gridId[i - w];
+        if (aid !== 0 && elState[aid] !== STATE.GAS && elState[aid] !== STATE.SOLID) {
+          gridCharge[i] = 4;
+          gridLife[i] = 12;
+          return true;
+        }
+      }
+      if (gridLife[i] > 0) gridLife[i]--;
+      return true;
+    };
+
+    specialFn[ID.e_wall] = function (x, y, i) {
+      // Solid barrier unless electrified (stays open briefly while charged!)
+      if (gridCharge[i] > 0) gridLife[i] = 16;
+      else if (gridLife[i] > 0) { gridLife[i]--; gridCharge[i] = 2; }
+      return true;
+    };
+
+    specialFn[ID.wifi] = function (x, y, i) {
+      const chan = Math.round(gridTemp[i] / 25);
+      if (gridCharge[i] === 4 && gridLife[i] === 0) {
+        wifiPulseChannel = chan;
+        gridLife[i] = 14;
+        // Broadcast to all matching Wi-Fi blocks!
+        for (let wIdx = 0; wIdx < wifiNodes.length; wIdx++) {
+          const ni = wifiNodes[wIdx];
+          if (ni !== i && gridId[ni] === ID.wifi && Math.round(gridTemp[ni] / 25) === chan) {
+            gridCharge[ni] = 4;
+            gridLife[ni] = 14;
+            wake(ni % w, (ni / w) | 0);
+          }
+        }
+      } else if (gridLife[i] > 0) {
+        gridLife[i]--;
+      }
+      return true;
+    };
+
+    // HYDROELECTRIC WATER WHEEL! Spins & generates electricity from flowing/falling water!
+    specialFn[ID.water_wheel] = function (x, y, i) {
+      let spinHit = false;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nid = gridId[ni];
+        if (elState[nid] === STATE.LIQUID) {
+          const nDepth = Math.max(0, (gridPress[ni] - ((512 - ny) << 2)) >> 2);
+          if (gridVx[ni] !== 0 || gridVy[ni] !== 0 || nDepth >= 3 || k === 2) {
+            spinHit = true;
+            // Push liquid slightly forward/around the wheel paddles!
+            if (k === 2 && x < w - 1 && gridId[y * w + x + 1] === 0) {
+              gridVx[ni] = 3;
+              moveCell(ni, y * w + x + 1, nx, ny, x + 1, y);
+            }
+          }
+        }
+      }
+      if (spinHit) {
+        gridLife[i] = 34;
+        if ((tickCount + x + y) % 4 === 0) gridCharge[i] = 4;
+      } else if (gridLife[i] > 0) {
+        gridLife[i]--;
+        if ((tickCount + x + y) % 6 === 0) gridCharge[i] = 4;
+      }
+      return true;
+    };
+
+    // WIND TURBINE! Spins & generates clean power from moving wind!
+    specialFn[ID.wind_turbine] = function (x, y, i) {
+      if (hasWind) {
+        const wx = getWindX(x, y), wy = getWindY(x, y);
+        if (wx * wx + wy * wy > 0.35) {
+          gridLife[i] = 36;
+          if ((tickCount + x + y) % 5 === 0) gridCharge[i] = 4;
+          return true;
+        }
+      }
+      if (gridLife[i] > 0) {
+        gridLife[i]--;
+        if ((tickCount + x + y) % 7 === 0) gridCharge[i] = 4;
+      }
+      return true;
+    };
+
+    // AUTOMATIC FIRE SPRINKLER!
+    specialFn[ID.sprinkler] = function (x, y, i) {
+      let active = gridCharge[i] > 0 || gridTemp[i] > 65;
+      if (!active && (tickCount + x) % 6 === 0) {
+        for (let dy = -5; dy <= 5 && !active; dy += 2) {
+          for (let dx = -5; dx <= 5; dx += 2) {
+            const nx = x + dx, ny = y + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const nid = gridId[ny * w + nx];
+            if (nid === ID.fire || nid === ID.blue_fire || nid === ID.purple_fire || nid === ID.smoke || nid === ID.ember) {
+              active = true; break;
+            }
+          }
+        }
+      }
+      if (active) gridLife[i] = 45;
+      if (gridLife[i] > 0) {
+        gridLife[i]--;
+        if (y < h - 1 && gridId[i + w] === 0 && rand() < 0.45) {
+          spawnFlyingCell(x, y + 1, (rand() - 0.5) * 2.4, 0.8 + rand() * 0.8, ID.water, 16, 0, 0, 12, 0);
+        }
+      }
+      return true;
+    };
+
+    // MECHANICAL CRUSHER / GRINDER!
+    specialFn[ID.crusher] = function (x, y, i) {
+      if (y > 0 && y < h - 1 && (tickCount + x) % 3 === 0) {
+        const aid = gridId[i - w];
+        let out = 0;
+        if (aid === ID.rock || aid === ID.granite || aid === ID.marble || aid === ID.limestone || aid === ID.brick || aid === ID.concrete || aid === ID.basalt) out = ID.gravel;
+        else if (aid === ID.gravel || aid === ID.sandstone || aid === ID.glass || aid === ID.stained_glass) out = ID.sand;
+        else if (aid === ID.wood || aid === ID.bamboo) out = ID.sawdust;
+        else if (aid === ID.wheat) out = ID.flour;
+        else if (aid === ID.ice || aid === ID.ice_chunk) out = ID.snow;
+        else if (aid === ID.coal) out = ID.charcoal;
+        else if (aid === ID.grape || aid === ID.berry) out = ID.juice;
+        else if (aid === ID.tomato) out = ID.sauce;
+        if (out && gridId[i + w] === 0) {
+          clearCell(x, y - 1);
+          setCell(x, y + 1, out);
+          gridLife[i] = 18;
+          if (Audio.playPaint) Audio.playPaint('powder');
+        }
+      }
+      if (gridLife[i] > 0) gridLife[i]--;
+      return true;
+    };
+
+    specialFn[ID.control_rod] = function (x, y, i) {
+      const rad = gridCharge[i] > 0 ? 2 : 1;
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx;
+          if (gridId[ni] === ID.neutron || gridId[ni] === ID.radiation) clearCell(nx, ny);
+          else if (gridCharge[i] > 0 && gridTemp[ni] > 60) gridTemp[ni] -= 2.5;
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.steam_turbine] = function (x, y, i) {
+      let hitSteam = false;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx;
+        if (gridId[ni] === ID.steam) {
+          hitSteam = true;
+          const ox = x - DX4[k], oy = y - DY4[k];
+          if (ox >= 0 && ox < w && oy >= 0 && oy < h && gridId[oy * w + ox] === 0 && rand() < 0.65) moveCell(ni, oy * w + ox, nx, ny, ox, oy);
+          else if (rand() < 0.3) setCell(nx, ny, ID.mist);
+        }
+      }
+      if (hitSteam) { gridLife[i] = 42; gridCharge[i] = 4; }
+      else if (gridLife[i] > 0) { gridLife[i]--; if ((tickCount + x + y) % 5 === 0) gridCharge[i] = 4; }
+      return true;
+    };
+
+    specialFn[ID.condenser] = function (x, y, i) {
+      gridTemp[i] += (16 - gridTemp[i]) * 0.22;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx, nid = gridId[ni];
+          if (nid === ID.steam || nid === ID.mist) {
+            clearCell(nx, ny);
+            if (y < h - 1 && gridId[i + w] === 0) setCell(x, y + 1, ID.water);
+            else setCell(nx, ny, ID.water);
+            gridTemp[ni] = 24;
+          } else if (nid === ID.water || nid === ID.heavy_water || nid === ID.coolant) {
+            gridTemp[ni] += (22 - gridTemp[ni]) * 0.12;
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.pump] = function (x, y, i) {
+      const rate = gridCharge[i] > 0 ? 0.58 : 0.26;
+      if (rand() < rate) {
+        let found = 0, fx = -1, fy = -1;
+        for (let k = 0; k < 3; k++) {
+          const nx = x + DX_PIPE[k], ny = y + DY_PIPE[k];
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && elState[gridId[ny * w + nx]] === STATE.LIQUID) {
+            found = gridId[ny * w + nx]; fx = nx; fy = ny; break;
+          }
+        }
+        if (found) {
+          let ty = y - 1;
+          while (ty > 0 && gridId[ty * w + x] === ID.pump) ty--;
+          if (ty >= 0 && gridId[ty * w + x] === 0) {
+            moveCell(fy * w + fx, ty * w + x, fx, fy, x, ty);
+            gridVy[ty * w + x] = -2;
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.drain] = function (x, y, i) {
+      if (y > 0 && y < h - 1) {
+        const aid = gridId[i - w];
+        if (aid !== 0 && (elState[aid] === STATE.LIQUID || elState[aid] === STATE.GAS) && gridId[i + w] === 0) {
+          moveCell(i - w, i + w, x, y - 1, x, y + 1);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.sensor] = function (x, y, i) {
+      let trig = gridTemp[i] > 160;
+      if (!trig) {
+        for (let dy = -2; dy <= 2 && !trig; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = x + dx, ny = y + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const ni = ny * w + nx, nid = gridId[ni];
+            if (nid === ID.radiation || nid === ID.neutron || nid === ID.fire || nid === ID.corium ||
+                elState[nid] === STATE.CREATURE || gridTemp[ni] > 260) { trig = true; break; }
+          }
+        }
+      }
+      if (trig) { gridCharge[i] = 4; gridLife[i] = 16; }
+      else if (gridLife[i] > 0) gridLife[i]--;
+      return true;
+    };
+
+    function fnConveyor(x, y, i, id) {
+      if (y > 0) {
+        const dir = id === ID.conveyor_r ? 1 : -1;
+        const aboveI = i - w, aid = gridId[aboveI];
+        if (aid !== 0 && aid !== ID.human_head && elState[aid] !== STATE.SOLID && rand() < 0.72) {
+          const tx = x + dir;
+          if (tx >= 0 && tx < w && gridId[(y - 1) * w + tx] === 0) {
+            if (aid === ID.human && y > 1 && gridId[(y - 2) * w + x] === ID.human_head && gridId[(y - 2) * w + tx] === 0) {
+              moveCell((y - 2) * w + x, (y - 2) * w + tx, x, y - 2, tx, y - 2);
+            }
+            moveCell(aboveI, (y - 1) * w + tx, x, y - 1, tx, y - 1);
+          }
+        }
+      }
+      return true;
+    }
+    specialFn[ID.conveyor_r] = fnConveyor;
+    specialFn[ID.conveyor_l] = fnConveyor;
+
+    specialFn[ID.launcher] = function (x, y, i) {
+      if (y > 1 && (gridCharge[i] > 0 || (tickCount + x) % 18 === 0)) {
+        const aboveI = i - w, aid = gridId[aboveI];
+        if (aid !== 0 && aid !== ID.human_head && elState[aid] !== STATE.SOLID) {
+          const tmp = gridTemp[aboveI], pal = gridPal[aboveI], v = gridVar[aboveI], meta = gridMeta[aboveI];
+          clearCell(x, y - 1);
+          spawnFlyingCell(x, y - 2, (rand() - 0.5) * 1.6, -4.4 - rand() * 1.6, aid, tmp, pal, v, 0, meta);
+          Audio.playBounce();
+          spawnFxParticle(x, y - 1, 0, -2.5, 255, 196, 112, 10, 3);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.battery] = function (x, y, i) {
+      if ((tickCount + x + y) % 10 === 0) {
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx;
+          if (gridId[ni] !== 0 && elConduct[gridId[ni]] > 0 && gridCharge[ni] === 0) { gridCharge[ni] = 4; wake(nx, ny); }
+        }
+      }
+      return true;
+    };
+
+    function fnLight(x, y, i) {
+      if (gridCharge[i] > 0) gridLife[i] = 24;
+      else if (gridLife[i] > 0) gridLife[i]--;
+      return true;
+    }
+    specialFn[ID.lamp] = fnLight;
+    specialFn[ID.led] = fnLight;
+
+    specialFn[ID.heater] = function (x, y, i) {
+      const targetT = gridCharge[i] > 0 ? 680 : 250;
+      gridTemp[i] = targetT;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const ni = ny * w + nx;
+          gridTemp[ni] += (targetT - gridTemp[ni]) * 0.14; wake(nx, ny);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.cooler] = function (x, y, i) {
+      const targetT = gridCharge[i] > 0 ? -130 : -60;
+      gridTemp[i] = targetT;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const ni = ny * w + nx;
+          gridTemp[ni] += (targetT - gridTemp[ni]) * 0.14; wake(nx, ny);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.fan] = function (x, y, i) {
+      const power = gridCharge[i] > 0 ? 3.2 : 1.8;
+      if ((tickCount + x + y) % 3 === 0) addWind(x + 4, y, power, -0.06, 12, false);
+      return true;
+    };
+
+    specialFn[ID.spout] = function (x, y, i) {
+      if (rand() < 0.25 && y < h - 1 && gridId[i + w] === 0) {
+        setCell(x, y + 1, ID.water);
+        gridVy[i + w] = 1;
+      }
+      return true;
+    };
+
+    specialFn[ID.magnet] = function (x, y) {
+      for (let s = 0; s < 8; s++) {
+        const rx = randInt(23) - 11, ry = randInt(23) - 11;
+        if (rx === 0 && ry === 0) continue;
+        const px = x + rx, py = y + ry;
+        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+        const pi = py * w + px, pid = gridId[pi];
+        if (pid === ID.gold || pid === ID.silver || pid === ID.rust || pid === ID.bomb || pid === ID.molten_metal || pid === ID.spark) {
+          const tx = px + (rx > 0 ? -1 : (rx < 0 ? 1 : 0));
+          const ty = py + (ry > 0 ? -1 : (ry < 0 ? 1 : 0));
+          if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) moveCell(pi, ty * w + tx, px, py, tx, ty);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.laser] = function (x, y, i) {
+      const powered = gridCharge[i] > 0;
+      if (powered || tickCount % 3 === 0) {
+        for (let step = 1, bx = x + 1; step < 96 && bx < w; step++, bx++) {
+          const bi = y * w + bx, bid = gridId[bi];
+          if (bid === 0) { setCell(bx, y, ID.laser_beam); gridLife[bi] = 2; }
+          else if (bid === ID.laser_beam) gridLife[bi] = 2;
+          else if (bid === ID.glass || bid === ID.stained_glass || bid === ID.reinforced_glass || bid === ID.water) continue;
+          else if (bid === ID.solar_panel) { gridCharge[bi] = 4; wake(bx, y); break; }
+          else if (bid === ID.diamond) {
+            if (y > 1 && gridId[(y - 1) * w + bx] === 0) setCell(bx, y - 1, ID.laser_beam);
+            if (y < h - 2 && gridId[(y + 1) * w + bx] === 0) setCell(bx, y + 1, ID.laser_beam);
+            continue;
+          } else {
+            gridTemp[bi] += powered ? 95 : 36; wake(bx, y);
+            if (elFlammable[bid] > 0.25 && rand() < 0.18) setCell(bx, y, ID.fire);
+            else if (bid === ID.tnt || bid === ID.bomb || bid === ID.nitro) explode(bx, y, 14);
+            break;
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.laser_beam] = function (x, y, i) { if (gridLife[i] <= 1) clearCell(x, y); else gridLife[i]--; return true; };
+
+    specialFn[ID.cloner] = function (x, y, i) {
+      if (gridMeta[i] === 0) {
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX4_D[k], ny = y + DY4_D[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nid = gridId[ny * w + nx];
+          if (nid !== 0 && nid !== ID.cloner && nid !== ID.wall && nid !== ID.void &&
+              nid !== ID.black_hole && nid !== ID.white_hole && nid !== ID.portal_blue &&
+              nid !== ID.portal_orange && nid !== ID.human_head) { gridMeta[i] = nid; break; }
+        }
+      } else {
+        const cloneId = gridMeta[i];
+        const isRare = elState[cloneId] === STATE.CREATURE || cloneId === ID.firework || cloneId === ID.meteor ||
+          cloneId === ID.bomb || cloneId === ID.balloon || cloneId === ID.nuke || cloneId === ID.bouncy_ball;
+        if (rand() < (isRare ? 0.014 : 0.12)) {
+          const k = randInt(4);
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) setCell(nx, ny, cloneId);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.pipe] = function (x, y, i) {
+      if (gridMeta[i] === 0) {
+        for (let k = 0; k < 3; k++) {
+          const nx = x + DX4[k], ny = y + DY4[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nid = gridId[ny * w + nx];
+          if (nid !== 0 && (elState[nid] === STATE.POWDER || elState[nid] === STATE.LIQUID)) {
+            gridMeta[i] = nid; clearCell(nx, ny); break;
+          }
+        }
+      } else {
+        const carried = gridMeta[i];
+        let moved = false;
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX_PIPE[k], ny = y + DY_PIPE[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const ni = ny * w + nx;
+          if (gridId[ni] === ID.pipe && gridMeta[ni] === 0 && gridUpdated[ni] !== stepStamp) {
+            gridMeta[ni] = carried; gridMeta[i] = 0; gridUpdated[ni] = stepStamp; wake(nx, ny); moved = true; break;
+          }
+        }
+        if (!moved) {
+          for (let k = 0; k < 3; k++) {
+            const nx = x + DX_PIPE[k], ny = y + DY_PIPE[k];
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) {
+              setCell(nx, ny, carried); gridMeta[i] = 0; break;
+            }
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.spring] = function (x, y, i) {
+      if (y > 1) {
+        const aboveI = i - w, aid = gridId[aboveI];
+        if (aid !== 0 && elState[aid] !== STATE.SOLID && aid !== ID.human_head) {
+          const tmp = gridTemp[aboveI], pal = gridPal[aboveI], v = gridVar[aboveI], meta = gridMeta[aboveI];
+          if (aid === ID.human && y > 2 && gridId[(y - 2) * w + x] === ID.human_head) clearCell(x, y - 2);
+          clearCell(x, y - 1);
+          spawnFlyingCell(x, y - 2, (rand() - 0.5) * 1.4, -2.8 - rand() * 1.3, aid, tmp, pal, v, 0, meta);
+          Audio.playBounce();
+          spawnFxParticle(x, y - 1, 0, -2, 245, 178, 96, 10, 2.5);
+        }
+      }
+      return true;
+    };
+
+    function fnPortal(x, y, i, id) {
+      const destList = id === ID.portal_blue ? orangePortals : bluePortals;
+      if (destList.length === 0) return true;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx, nid = gridId[ni];
+        if (nid === 0 || elState[nid] === STATE.SOLID || nid === ID.human_head) continue;
+        const destIdx = destList[randInt(destList.length)];
+        const dx = destIdx % w, dy = (destIdx / w) | 0;
+        for (let e = 0; e < 4; e++) {
+          const ex = dx + DX_PIPE[e], ey = dy + DY_PIPE[e];
+          if (ex >= 0 && ex < w && ey >= 0 && ey < h && gridId[ey * w + ex] === 0) {
+            if (nid === ID.human && ny > 0 && gridId[(ny - 1) * w + nx] === ID.human_head && ey > 0 && gridId[(ey - 1) * w + ex] === 0) {
+              moveCell((ny - 1) * w + nx, (ey - 1) * w + ex, nx, ny - 1, ex, ey - 1);
+            }
+            moveCell(ni, ey * w + ex, nx, ny, ex, ey);
+            const col = id === ID.portal_blue ? [255, 168, 76] : [96, 194, 255];
+            spawnFxParticle(ex, ey, (rand() - 0.5) * 1.5, (rand() - 0.5) * 1.5, col[0], col[1], col[2], 12, 2.5);
+            break;
+          }
+        }
+        break;
+      }
+      return true;
+    }
+    specialFn[ID.portal_blue] = fnPortal;
+    specialFn[ID.portal_orange] = fnPortal;
+
+    // Special & Toys (NEW: Bouncy Ball, Repulsor, Nanobots, Ice-Nine!)
+    specialFn[ID.bouncy_ball] = function (x, y, i) {
+      // Launch into ballistic bouncing flight when falling fast or nudged!
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0) {
+        const pal = gridPal[i], vx = gridVx[i] || ((rand() - 0.5) * 3);
+        clearCell(x, y);
+        spawnFlyingCell(x, y, vx, 1.4, ID.bouncy_ball, 22, pal, 0, 0, 0);
+        return true;
+      }
+      if (hasWind) {
+        const wx = getWindX(x, y);
+        if (Math.abs(wx) > 0.6) {
+          const pal = gridPal[i];
+          clearCell(x, y);
+          spawnFlyingCell(x, y - 1, wx * 0.9, -1.6, ID.bouncy_ball, 22, pal, 0, 0, 0);
+          return true;
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.repulsor] = function (x, y) {
+      for (let s = 0; s < 10; s++) {
+        const rx = randInt(23) - 11, ry = randInt(23) - 11;
+        if (rx === 0 && ry === 0) continue;
+        const px = x + rx, py = y + ry;
+        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+        const pi = py * w + px, pid = gridId[pi];
+        if (pid === 0 || elState[pid] === STATE.SOLID || pid === ID.human_head) continue;
+        const dist = Math.hypot(rx, ry);
+        if (dist < 10 && rand() < 0.35) {
+          const tmp = gridTemp[pi], pal = gridPal[pi], v = gridVar[pi];
+          clearCell(px, py);
+          spawnFlyingCell(px, py, (rx / dist) * 3.4, (ry / dist) * 3.4 - 0.5, pid, tmp, pal, v, 0, 0);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.ice_nine] = function (x, y) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx, nid = gridId[ni];
+        if (nid === ID.water || nid === ID.salt_water || nid === ID.heavy_water || nid === ID.milk || nid === ID.juice) {
+          setCell(nx, ny, ID.ice_nine);
+          gridUpdated[ni] = 0; // Allow rapid chain crystallization!
+          if (rand() < 0.12) spawnFxParticle(nx, ny, 0, -0.5, 138, 224, 255, 10, 2);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.nanobots] = function (x, y, i) {
+      // Extinguish fire, clean acid/rust/virus, repair damaged iron!
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx, nid = gridId[ni];
+        if (nid === ID.fire || nid === ID.blue_fire || nid === ID.purple_fire || nid === ID.virus || nid === ID.gray_goo) {
+          clearCell(nx, ny);
+          spawnFxParticle(nx, ny, 0, -0.8, 108, 242, 232, 12, 2);
+          return true;
+        }
+        if (nid === ID.rust && rand() < 0.25) { setCell(nx, ny, ID.iron); return true; }
+        if (nid === ID.oxidized_copper && rand() < 0.25) { setCell(nx, ny, ID.copper); return true; }
+      }
+      const nx = x + randInt(3) - 1, ny = y + randInt(3) - 1;
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) moveCell(i, ny * w + nx, x, y, nx, ny);
+      return true;
+    };
+
+    specialFn[ID.void] = function (x, y) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid !== 0 && nid !== ID.void && nid !== ID.wall && nid !== ID.black_hole && nid !== ID.white_hole) clearCell(nx, ny);
+      }
+      return true;
+    };
+
+    specialFn[ID.black_hole] = function (x, y) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid !== 0 && nid !== ID.black_hole && nid !== ID.wall && nid !== ID.void && nid !== ID.white_hole) clearCell(nx, ny);
+      }
+      for (let s = 0; s < 10; s++) {
+        const rx = randInt(25) - 12, ry = randInt(25) - 12;
+        if (rx === 0 && ry === 0) continue;
+        const px = x + rx, py = y + ry;
+        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+        const pi = py * w + px, pid = gridId[pi];
+        if (pid === 0 || elState[pid] === STATE.SOLID || pid === ID.human_head) continue;
+        const tx = px + (rx > 0 ? -1 : (rx < 0 ? 1 : 0));
+        const ty = py + (ry > 0 ? -1 : (ry < 0 ? 1 : 0));
+        if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) moveCell(pi, ty * w + tx, px, py, tx, ty);
+      }
+      return true;
+    };
+
+    specialFn[ID.white_hole] = function (x, y) {
+      for (let s = 0; s < 8; s++) {
+        const rx = randInt(21) - 10, ry = randInt(21) - 10;
+        if (rx === 0 && ry === 0) continue;
+        const px = x + rx, py = y + ry;
+        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+        const pi = py * w + px, pid = gridId[pi];
+        if (pid === 0 || elState[pid] === STATE.SOLID || pid === ID.human_head) continue;
+        const tx = px + (rx > 0 ? 1 : (rx < 0 ? -1 : 0));
+        const ty = py + (ry > 0 ? 1 : (ry < 0 ? -1 : 0));
+        if (tx >= 0 && tx < w && ty >= 0 && ty < h && gridId[ty * w + tx] === 0) moveCell(pi, ty * w + tx, px, py, tx, ty);
+      }
+      if (rand() < 0.04) {
+        const d = randInt(8);
+        const nx = x + DX8[d], ny = y + DY8[d];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && gridId[ny * w + nx] === 0) {
+          const gifts = [ID.star_dust, ID.glitter, ID.fairy_dust, ID.plasma, ID.spark];
+          setCell(nx, ny, gifts[randInt(gifts.length)]);
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.antimatter] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid !== 0 && nid !== ID.antimatter && nid !== ID.stasis) {
+          clearCell(x, y); clearCell(nx, ny);
+          explode(x, y, 22, { heat: 2800, color: [252, 118, 240] });
+          return true;
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.strange_matter] = function (x, y, i, id) {
+      if (rand() < 0.05) {
+        const k = randInt(4);
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (nid !== 0 && nid !== ID.strange_matter && nid !== ID.wall && nid !== ID.void && nid !== ID.stasis && nid !== ID.crystal) {
+            setCell(nx, ny, rand() < 0.65 ? ID.crystal : ID.strange_matter);
+            spawnFxParticle(nx, ny, 0, -0.8, 128, 244, 214, 12, 2);
+          }
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.stasis] = function (x, y) {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx, ny = y + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+            const ni = ny * w + nx;
+            if (gridId[ni] !== 0 && gridId[ni] !== ID.stasis) gridUpdated[ni] = stepStamp;
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.superconductor] = function (x, y, i) {
+      if (gridCharge[i] > 0) {
+        gridTemp[i] = -140;
+        for (let dy = 1; dy <= 6; dy++) {
+          const ny = y - dy;
+          if (ny < 1) break;
+          const ni = ny * w + x, nid = gridId[ni];
+          if (nid === ID.gold || nid === ID.silver || nid === ID.rust || nid === ID.uranium) {
+            if (dy < 4 && gridId[(ny - 1) * w + x] === 0) moveCell(ni, (ny - 1) * w + x, x, ny, x, ny - 1);
+            else gridUpdated[ni] = stepStamp;
+          }
+        }
+      }
+      return true;
+    };
+
+    specialFn[ID.midas] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4_D[k], ny = y + DY4_D[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid !== 0 && nid !== ID.midas && nid !== ID.gold && nid !== ID.wall && nid !== ID.void && rand() < 0.25) {
+          setCell(nx, ny, ID.gold);
+          spawnFxParticle(nx, ny, 0, -0.7, 255, 218, 96, 12, 2);
+          if (rand() < 0.45) { clearCell(x, y); return true; }
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.gray_goo] = function (x, y, i, id) {
+      if (rand() < 0.045) {
+        const k = randInt(4);
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nid = gridId[ny * w + nx];
+          if (nid !== 0 && nid !== ID.gray_goo && !elAcidResist[nid]) setCell(nx, ny, ID.gray_goo);
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    specialFn[ID.fairy_dust] = function (x, y, i, id) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4_D[k], ny = y + DY4_D[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const nid = gridId[ny * w + nx];
+        if (nid === 0 || nid === ID.fairy_dust) continue;
+        let target = 0;
+        if (nid === ID.sand || nid === ID.wet_sand) target = ID.gold;
+        else if (nid === ID.rock || nid === ID.gravel) target = ID.crystal;
+        else if (nid === ID.dirt || nid === ID.mud) target = ID.flower;
+        else if (nid === ID.water) target = ID.bubble;
+        else if (nid === ID.snow || nid === ID.ice) target = ID.rainbow;
+        else if (nid === ID.charcoal || nid === ID.ash) target = ID.ember;
+        else if (nid === ID.wood) target = ID.leaf;
+        else if (nid === ID.copper) target = ID.oxidized_copper;
+        if (target) {
+          setCell(nx, ny, target); clearCell(x, y);
+          spawnFxParticle(nx, ny, 0, -1, 255, 224, 152, 16, 2.5);
+          Audio.playPop(true);
+          return true;
+        }
+      }
+      stepPowder(x, y, i, id);
+      return true;
+    };
+
+    // -----------------------------------------------------------------------
     // Ultra-Light Chunked Simulation Tick
     // -----------------------------------------------------------------------
     function step() {
       tickCount++;
+      siphonBudget = 12;
+      if ((tickCount & 7) === 0) rainbowHueTick++;
       stepStamp++;
       if (stepStamp > 254) {
         gridUpdated.fill(0);
@@ -4428,6 +5233,7 @@ window.DorvimEngine = (function () {
       stepFlyingCells();
       if (grabActive) tickGrab();
       if ((tickCount & 7) === 0) stepWeathering();
+      if ((tickCount & 7) === 4) stepSlowEcology();
 
       // Swap active chunk buffers
       const tmp = chunkNow;
@@ -4435,21 +5241,25 @@ window.DorvimEngine = (function () {
       chunkNext = tmp;
       chunkNext.fill(0);
 
-      // Rescan portals ONLY when dirty (huge speedup!)
-      if (portalsDirty) {
-        bluePortals.length = 0;
-        orangePortals.length = 0;
+      // Rescan portals / Wi-Fi ONLY when dirty!
+      if (portalsDirty || wifiDirty) {
+        if (portalsDirty) { bluePortals.length = 0; orangePortals.length = 0; }
+        if (wifiDirty) { wifiNodes.length = 0; }
         for (let i = 0; i < size; i++) {
           const cid = gridId[i];
-          if (cid === ID.portal_blue) bluePortals.push(i);
-          else if (cid === ID.portal_orange) orangePortals.push(i);
+          if (portalsDirty) {
+            if (cid === ID.portal_blue) bluePortals.push(i);
+            else if (cid === ID.portal_orange) orangePortals.push(i);
+          }
+          if (wifiDirty && cid === ID.wifi) wifiNodes.push(i);
         }
-        hasPortals = bluePortals.length > 0 || orangePortals.length > 0;
         portalsDirty = false;
+        wifiDirty = false;
       }
 
       const flip = (tickCount & 1) === 1;
       const doHeat = (tickCount & 1) === 0;
+      let awakeCount = 0;
 
       for (let cy = ch - 1; cy >= 0; cy--) {
         const yMax = Math.min(h - 1, (cy + 1) * CHUNK_SIZE - 1);
@@ -4460,6 +5270,7 @@ window.DorvimEngine = (function () {
           const cx = flip ? (cw - 1 - cxi) : cxi;
           const ci = cRow + cx;
           if (!chunkNow[ci]) continue;
+          awakeCount++;
 
           const xMin = cx * CHUNK_SIZE;
           const xMax = Math.min(w - 1, xMin + CHUNK_SIZE - 1);
@@ -4473,7 +5284,7 @@ window.DorvimEngine = (function () {
               if (id === 0) {
                 if (doHeat) {
                   const dt = AMBIENT_TEMP - gridTemp[i];
-                  if (dt > 0.6 || dt < -0.6) {
+                  if (dt > 1.2 || dt < -1.2) {
                     gridTemp[i] += dt * 0.08;
                     chunkNext[ci] = 1;
                   } else if (dt !== 0) {
@@ -4486,57 +5297,66 @@ window.DorvimEngine = (function () {
               if (gridUpdated[i] === stepStamp) continue;
               if (elAlwaysWake[id]) chunkNext[ci] = 1;
 
-              // 1. Half-rate thermal conduction
+              // 1. Half-rate thermal conduction + Liquid Thermal Convection!
               if (doHeat) {
                 const hc = elHeatCond[id];
                 const tSelf = gridTemp[i];
                 if (x < w - 1) {
                   const ni = i + 1;
                   const diff = tSelf - gridTemp[ni];
-                  if (diff > 0.5 || diff < -0.5) {
-                    const k = (hc < elHeatCond[gridId[ni]] ? hc : elHeatCond[gridId[ni]]) * 1.4;
+                  if (diff > 1.0 || diff < -1.0) {
+                    const hcN = elHeatCond[gridId[ni]];
+                    const k = (hc < hcN ? hc : hcN) * 1.4;
                     const flow = diff * k;
                     gridTemp[i] -= flow;
                     gridTemp[ni] += flow;
-                    wake(x, y);
-                    wake(x + 1, y);
+                    if (diff > 2.0 || diff < -2.0) { wake(x, y); wake(x + 1, y); }
                   }
                 }
                 if (y > 0) {
                   const ni = i - w;
+                  const nid = gridId[ni];
                   const diff = gridTemp[i] - gridTemp[ni];
-                  if (diff > 0.5 || diff < -0.5) {
-                    const k = (hc < elHeatCond[gridId[ni]] ? hc : elHeatCond[gridId[ni]]) * 1.4;
+                  if (diff > 1.0 || diff < -1.0) {
+                    const hcN = elHeatCond[nid];
+                    const k = (hc < hcN ? hc : hcN) * 1.4;
                     const flow = diff * k;
                     gridTemp[i] -= flow;
                     gridTemp[ni] += flow;
-                    wake(x, y);
-                    wake(x, y - 1);
+                    if (diff > 2.0 || diff < -2.0) { wake(x, y); wake(x, y - 1); }
+                  }
+                  // REAL THERMAL CONVECTION: Hotter liquid rises above cooler same liquid!
+                  if (nid === id && elState[id] === STATE.LIQUID && diff > 10 && rand() < 0.24) {
+                    swapCells(i, ni, x, y, x, y - 1);
+                    continue;
                   }
                 }
                 if (
                   id !== ID.lava && id !== ID.heater && id !== ID.cooler && id !== ID.fire &&
-                  id !== ID.blue_fire && id !== ID.cold_fire && id !== ID.liquid_nitrogen &&
-                  id !== ID.liquid_oxygen && id !== ID.torch && id !== ID.dry_ice && id !== ID.corium
+                  id !== ID.blue_fire && id !== ID.purple_fire && id !== ID.cold_fire &&
+                  id !== ID.liquid_nitrogen && id !== ID.liquid_oxygen && id !== ID.liquid_helium &&
+                  id !== ID.torch && id !== ID.dry_ice && id !== ID.corium
                 ) {
                   const dt = AMBIENT_TEMP - gridTemp[i];
-                  if (dt > 0.6 || dt < -0.6) {
+                  if (dt > 1.0 || dt < -1.0) {
                     gridTemp[i] += dt * (id === ID.steam ? 0.0012 : 0.0044);
                     chunkNext[ci] = 1;
                   }
                 }
               }
 
-              // 2. Electricity propagation
+              // 2. Electricity propagation (respecting one-way Diode & NOT Inverter!)
               if (gridCharge[i] > 0) {
                 chunkNext[ci] = 1;
-                if (gridCharge[i] === 4) {
+                if (gridCharge[i] === 4 && id !== ID.diode && id !== ID.inverter) {
                   for (let k = 0; k < 4; k++) {
-                    const nx = x + CARD4[k][0], ny = y + CARD4[k][1];
-                    if (!inBounds(nx, ny)) continue;
+                    const nx = x + DX4[k], ny = y + DY4[k];
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                     const ni = ny * w + nx;
                     const nid = gridId[ni];
                     if (nid !== 0 && elConduct[nid] > 0 && gridCharge[ni] === 0) {
+                      // Diode only accepts input from its left!
+                      if (nid === ID.diode && k !== 1) continue;
                       gridCharge[ni] = 4;
                       wake(nx, ny);
                     }
@@ -4552,6 +5372,7 @@ window.DorvimEngine = (function () {
                   transformCell(i, rand() < 0.28 ? ID.salt : ID.steam, true);
                   continue;
                 }
+                if (id === ID.bacon && y < h - 1 && gridId[i + w] === 0) setCell(x, y + 1, ID.cooking_oil);
                 if (id === ID.wet_sponge && y > 0 && gridId[i - w] === 0) setCell(x, y - 1, ID.steam);
                 transformCell(i, elStateHighId[id], true);
                 continue;
@@ -4566,35 +5387,42 @@ window.DorvimEngine = (function () {
                 if (id === ID.bomb) { explode(x, y, 12); continue; }
                 if (id === ID.cluster_bomb) { detonateCluster(x, y); continue; }
                 if (id === ID.thermobaric) { detonateThermobaric(x, y); continue; }
+                if (id === ID.flashbang) { clearCell(x, y); detonateFlashbang(x, y); continue; }
                 if (id === ID.nuke) { detonateNuke(x, y); continue; }
                 if (id === ID.nitro) { explode(x, y, 16); continue; }
                 if (id === ID.gunpowder) { explode(x, y, 5); continue; }
                 if (id === ID.methane) { explode(x, y, 8); continue; }
+                if (id === ID.propane) { explode(x, y, 9, { color: [152, 208, 255] }); continue; }
                 if (id === ID.hydrogen) { explode(x, y, 10, { color: [152, 208, 255] }); continue; }
                 if (id === ID.gasoline) { explode(x, y, 7); continue; }
                 if (id === ID.firework) { gridMeta[i] = 1; }
                 else {
                   const bInto = elBurnIntoId[id] || ID.fire;
                   transformCell(i, bInto, true);
-                  if (y > 0 && gridId[i - w] === 0) setCell(x, y - 1, id === ID.sulfur || id === ID.alcohol ? ID.blue_fire : ID.fire);
+                  if (y > 0 && gridId[i - w] === 0) {
+                    const flameId = (id === ID.sulfur || id === ID.alcohol) ? ID.blue_fire : (id === ID.potassium || id === ID.saltpeter ? ID.purple_fire : ID.fire);
+                    setCell(x, y - 1, flameId);
+                  }
                   continue;
                 }
               }
 
-              // 4. Pairwise reactions
-              const compiled = LIST[id].compiledReactions;
-              if (compiled) {
+              // 4. Flat O(1) pairwise reactions (skip empty & self-neighbors!)
+              if (elHasReact[id]) {
+                const compiled = elReactTable[id];
                 let reacted = false;
                 for (let k = 0; k < 4; k++) {
-                  const nx = x + CARD4_DOWN[k][0], ny = y + CARD4_DOWN[k][1];
-                  if (!inBounds(nx, ny)) continue;
+                  const nx = x + DX4_D[k], ny = y + DY4_D[k];
+                  if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                   const ni = ny * w + nx;
                   const nid = gridId[ni];
+                  if (nid === 0 || nid === id) continue;
                   const rx = compiled[nid];
                   if (rx && rand() < rx.chance) {
                     if (rx.to1 !== id) transformCell(i, rx.to1, false);
                     if (rx.to2 !== nid) transformCell(ni, rx.to2, false);
                     if (rx.sound === 'sizzle') Audio.playSizzle();
+                    else if (rx.sound === 'fizz' && Audio.playFizz) Audio.playFizz();
                     reacted = true;
                     break;
                   }
@@ -4602,10 +5430,11 @@ window.DorvimEngine = (function () {
                 if (reacted) continue;
               }
 
-              // 5. Special behaviors & creatures (O(1) guard skips standard cells!)
-              if (elHasSpecial[id] && stepSpecial(x, y, i, id)) continue;
+              // 5. O(1) Special Handler Dispatch!
+              const fn = specialFn[id];
+              if (fn && fn(x, y, i, id)) continue;
 
-              // 6. Standard physics
+              // 6. Standard Physics
               const st = elState[id];
               if (st === STATE.POWDER) stepPowder(x, y, i, id);
               else if (st === STATE.LIQUID) stepLiquid(x, y, i, id);
@@ -4614,63 +5443,104 @@ window.DorvimEngine = (function () {
           }
         }
       }
+      lastAwakeChunks = awakeCount;
     }
 
     // -----------------------------------------------------------------------
-    // Ultra-Fast Atmospheric Renderer with Skylight, Depth Shading & Bloom
-    // Zero per-pixel object allocations!
+    // Ultra-Fast Handcrafted Renderer (Water Depth/Caustics/Foam + 4 Views!)
     // -----------------------------------------------------------------------
     function render() {
       const isNight = viewMode === VIEW_NIGHT;
       const isThermal = viewMode === VIEW_THERMAL;
-      const bgPackedRow = isNight ? bgPackedNight : bgPackedNormal;
+      const isFlow = viewMode === VIEW_FLOW;
+      const bgPackedRow = isNight ? bgPackedNight : (isFlow ? bgPackedFlow : bgPackedNormal);
       const bgRRow = isNight ? bgNightR : bgNormR;
       const bgGRow = isNight ? bgNightG : bgNormG;
       const bgBRow = isNight ? bgNightB : bgNormB;
 
-      const tw = glowTiny.width;
-      const th = glowTiny.height;
+      const doBloom = bloomEnabled && !isThermal && !isFlow && glow32 != null;
+      const tw = glowTiny ? glowTiny.width : 1;
+      const th = glowTiny ? glowTiny.height : 1;
       let hasGlow = false;
-      if (!isThermal && glow32) glow32.fill(0);
+      if (doBloom) glow32.fill(0);
 
       const tScale = (THERMAL_LUT_LEN - 1) / (THERMAL_MAX - THERMAL_MIN);
       const tAnim = tickCount >> 2;
+      const forceFull = fullRenderDirty;
+      fullRenderDirty = false;
+      let anyChunkDrawn = forceFull;
 
-      for (let y = 0; y < h; y++) {
-        const row = y * w;
-        const gy = Math.min(th - 1, (y / 6) | 0);
-        const gRow = gy * tw;
-        const rowBgPacked = bgPackedRow[y];
-        const bgr = bgRRow[y], bgg = bgGRow[y], bgb = bgBRow[y];
+      for (let cy = 0; cy < ch; cy++) {
+        const cRow = cy * cw;
+        const yMin = cy * CHUNK_SIZE;
+        const yMax = Math.min(h - 1, yMin + CHUNK_SIZE - 1);
 
-        for (let x = 0; x < w; x++) {
-          const i = row + x;
-          const id = gridId[i];
+        for (let cx = 0; cx < cw; cx++) {
+          const ci = cRow + cx;
+          if (!forceFull && !chunkVisDirty[ci] && !chunkNow[ci] && !chunkAnim[ci]) continue;
+          anyChunkDrawn = true;
+          chunkVisDirty[ci] = 0;
+          let chunkHasAnim = false;
 
-          if (isThermal) {
-            let ti = ((gridTemp[i] - THERMAL_MIN) * tScale) | 0;
-            if (ti < 0) ti = 0;
-            else if (ti >= THERMAL_LUT_LEN) ti = THERMAL_LUT_LEN - 1;
-            pixels32[i] = id === 0 ? thermalBgLUT[ti] : thermalLUT[ti];
-            continue;
-          }
+          const xMin = cx * CHUNK_SIZE;
+          const xMax = Math.min(w - 1, xMin + CHUNK_SIZE - 1);
 
-          if (id === 0) {
-            pixels32[i] = rowBgPacked;
-            continue;
-          }
+          for (let y = yMin; y <= yMax; y++) {
+            const row = y * w;
+            const gy = Math.min(th - 1, (y / 6) | 0);
+            const gRow = gy * tw;
+            const rowBgPacked = bgPackedRow[y];
+            const bgr = bgRRow[y], bgg = bgGRow[y], bgb = bgBRow[y];
+
+            for (let x = xMin; x <= xMax; x++) {
+              const i = row + x;
+              const id = gridId[i];
+
+              // --- MODE 2: THERMAL VIEW ---
+              if (isThermal) {
+                let ti = ((gridTemp[i] - THERMAL_MIN) * tScale) | 0;
+                if (ti < 0) ti = 0;
+                else if (ti >= THERMAL_LUT_LEN) ti = THERMAL_LUT_LEN - 1;
+                pixels32[i] = id === 0 ? thermalBgLUT[ti] : thermalLUT[ti];
+                continue;
+              }
+
+              // --- MODE 4: FLOW & HYDROSTATIC PRESSURE VIEW ---
+              if (isFlow) {
+                if (id === 0) {
+                  pixels32[i] = rowBgPacked;
+                } else if (gridCharge[i] > 0) {
+                  pixels32[i] = packRGBA(255, 224, 96, 255);
+                  chunkHasAnim = true;
+                } else if (elState[id] === STATE.LIQUID) {
+                  const depthP = Math.max(0, (gridPress[i] - ((512 - y) << 2)) >> 2);
+                  const spd = Math.abs(gridVx[i]) + Math.abs(gridVy[i]);
+                  if (spd >= 4) pixels32[i] = packRGBA(244, 252, 255, 255);
+                  else pixels32[i] = flowPressLUT[Math.min(255, depthP * 3 + spd * 14)];
+                } else if (elState[id] === STATE.SOLID) {
+                  pixels32[i] = packRGBA(44, 50, 62, 255);
+                } else {
+                  pixels32[i] = packRGBA(92, 108, 128, 255);
+                }
+                continue;
+              }
+
+              if (id === 0) {
+                pixels32[i] = rowBgPacked;
+                continue;
+              }
 
           let r, g, b;
           const v = gridVar[i];
           if (elHasPal[id]) {
-            const pal = LIST[id].palette;
-            const c = pal[gridPal[i] % pal.length];
+            const pal = elPalettes[id];
+            const c = pal[gridPal[i] % elPalLens[id]];
             r = c[0] + v; g = c[1] + v; b = c[2] + v;
           } else {
             r = elR[id] + v; g = elG[id] + v; b = elB[id] + v;
           }
 
-          // Numeric-switch procedural textures (zero string compares!)
+          // Numeric-switch procedural textures
           const pat = elPattern[id];
           if (pat !== 0) {
             if (pat === PAT.BRICK) {
@@ -4688,14 +5558,13 @@ window.DorvimEngine = (function () {
             } else if (pat === PAT.WIRE) {
               if (((x + y) & 1) === 0) { r += 11; g += 9; b += 5; }
             } else if (pat === PAT.STONE) {
-              const st = (((x * 3 + y * 5) & 7) === 0) ? 10 : ((((x * 5 - y * 3) & 7) === 0) ? -11 : 0);
-              r += st; g += st; b += st;
+              const stn = (((x * 3 + y * 5) & 7) === 0) ? 10 : ((((x * 5 - y * 3) & 7) === 0) ? -11 : 0);
+              r += stn; g += stn; b += stn;
             } else if (pat === PAT.CONCRETE) {
               if ((y & 7) === 0) { r -= 14; g -= 14; b -= 14; }
               else if (((x ^ y) & 3) === 0) { r += 6; g += 6; b += 5; }
             } else if (pat === PAT.ROD) {
-              // Crisp vertical nuclear rod ribbing!
-              const rx = (x & 3);
+              const rx = x & 3;
               if (rx === 0) { r -= 22; g -= 20; b -= 18; }
               else if (rx === 1) { r += 18; g += 18; b += 16; }
               if ((y & 7) === 0) { r -= 16; g -= 16; b -= 14; }
@@ -4704,33 +5573,68 @@ window.DorvimEngine = (function () {
               if (((x + y + spin) & 3) === 0) { r += 28; g += 34; b += 38; }
               else if (((x - y - spin) & 3) === 0) { r -= 16; g -= 14; b -= 10; }
             } else if (pat === PAT.PATINA) {
-              // Organic mottled verdigris patina streaks!
               if (((x * 7 + y * 3) & 7) === 0) { r += 14; g += 20; b += 12; }
               else if (((x * 3 + y * 11) & 15) === 0) { r -= 18; g -= 8; b -= 12; }
             } else if (pat === PAT.CRYSTAL) {
               if (((x * 2 + y) % 5) === 0) { r += 26; g += 28; b += 30; }
               if (((x * 11 + y * 7 + tAnim) & 31) === 0) { r += 36; g += 36; b += 40; }
+            } else if (pat === PAT.SCAFFOLD) {
+              if (((x & 3) === 0) || ((y & 3) === 0)) { r += 14; g += 12; b += 8; }
+              else { r = (r + bgr) * 0.5; g = (g + bgg) * 0.5; b = (b + bgb) * 0.5; }
             }
           }
 
-          // Subtle skylight top-edge highlight & buried depth shading for tactile 3D look!
+          // Subtle skylight top-edge highlight & buried depth shading
           const st = elState[id];
           if (st === STATE.SOLID || st === STATE.POWDER) {
-            if (y > 0 && gridId[i - w] === 0) {
-              r += 14; g += 13; b += 10;
-            } else if (y > 2 && y < h - 1 && gridId[i - w] !== 0 && gridId[i + w] !== 0 &&
-                       x > 0 && x < w - 1 && gridId[i - 1] !== 0 && gridId[i + 1] !== 0) {
+            if (y > 0 && gridId[i - w] === 0) { r += 14; g += 13; b += 10; }
+            else if (y > 2 && y < h - 1 && gridId[i - w] !== 0 && gridId[i + w] !== 0 &&
+                     x > 0 && x < w - 1 && gridId[i - 1] !== 0 && gridId[i + 1] !== 0) {
               r -= 7; g -= 7; b -= 6;
             }
           }
 
-          // Glow scalar channels (zero allocation!)
           let glowFlag = elHasGlow[id];
           let gr = elGlowR[id], gg = elGlowG[id], gb = elGlowB[id], gs = elGlowStr[id];
 
-          // --- Dynamic Material Visuals ---
-          if (id === ID.copper && gridLife[i] > 18) {
-            // Smooth visual patina progression: bright copper -> warm bronze -> turquoise verdigris!
+          // --- GORGEOUS HYDRODYNAMIC WATER VISUALS (Depth, Caustics, Meniscus & White Foam!) ---
+          if (elIsWaterLike[id]) {
+            const p = Math.max(0, (gridPress[i] - ((512 - y) << 2)) >> 2);
+            const foam = gridLife[i];
+            const vx = gridVx[i];
+            const vy = gridVy[i];
+            const speed = (vx < 0 ? -vx : vx) + (vy < 0 ? -vy : vy);
+
+            if (y > 0 && gridId[i - w] === 0) {
+              // Crisp shimmering surface meniscus rim
+              const ripple = (((x + tAnim + (vx > 0 ? 1 : 0)) & 7) === 0) ? 46 : 22;
+              r += ripple; g += ripple + 8; b += ripple + 10;
+            } else {
+              // Subsurface depth shading (bright aqua shallow -> deep oceanic sapphire!)
+              const depth = p > 44 ? 44 : p;
+              r -= (depth * 0.65) | 0;
+              g -= (depth * 0.52) | 0;
+              b -= (depth * 0.14) | 0;
+              // Delicate animated underwater caustics near surface!
+              if (depth < 18 && (((x * 3 + y * 2 + tAnim) & 15) === 0)) {
+                r += 16; g += 22; b += 18;
+              }
+            }
+
+            // Sparkling white aeration foam on splashing waterfalls & fast waves!
+            if (foam > 0 || speed >= 4) {
+              const fAmt = Math.min(0.86, (foam * 0.045) + (speed >= 4 ? 0.35 : 0));
+              r = r + (242 - r) * fAmt;
+              g = g + (250 - g) * fAmt;
+              b = b + (255 - b) * fAmt;
+            }
+
+            if (gridCharge[i] >= 2) {
+              // Ethereal nuclear Cherenkov blue glow!
+              r = 72; g = 188; b = 255;
+              glowFlag = 1; gr = 56; gg = 184; gb = 255; gs = 0.88;
+            }
+          } else if (id === ID.copper && gridLife[i] > 18) {
             const ox = gridLife[i] / 255;
             if (ox < 0.5) {
               const u = ox * 2;
@@ -4744,46 +5648,44 @@ window.DorvimEngine = (function () {
               b = (b * 0.8 + 15) * (1 - u) + 148 * u;
             }
           } else if (id === ID.iron && gridLife[i] > 40) {
-            // Subtle surface rust spots appearing before flaking!
             const u = (gridLife[i] - 40) / 215;
             r = r * (1 - u * 0.45) + 168 * u * 0.45;
             g = g * (1 - u * 0.45) + 84 * u * 0.45;
             b = b * (1 - u * 0.45) + 48 * u * 0.45;
-          } else if (id === ID.water || id === ID.salt_water || id === ID.heavy_water) {
-            // Shimmering water surface wave crest + gentle depth richness + Cherenkov blue glow!
-            if (y > 0 && gridId[i - w] === 0) {
-              const wave = ((x + tAnim) % 5 === 0) ? 34 : 14;
-              r += wave; g += wave + 4; b += wave + 6;
-            } else if (y > 4 && gridId[i - w * 4] === id) {
-              r -= 10; g -= 8; b -= 2;
-            }
-            if (gridCharge[i] >= 2) {
-              // Ethereal nuclear Cherenkov blue glow!
-              r = 72; g = 188; b = 255;
-              glowFlag = 1; gr = 56; gg = 184; gb = 255; gs = 0.88;
-            }
+          } else if (id === ID.e_wall && (gridCharge[i] > 0 || gridLife[i] > 0)) {
+            // Open electrified floodgate looks translucent glowing cyan!
+            r = bgr * 0.65 + 78 * 0.35;
+            g = bgg * 0.65 + 218 * 0.35;
+            b = bgb * 0.65 + 238 * 0.35;
+            glowFlag = 1; gr = 86; gg = 224; gb = 248; gs = 0.45;
+          } else if (id === ID.tungsten && (gridCharge[i] > 0 || gridLife[i] > 0 || gridTemp[i] > 900)) {
+            // Incandescent lightbulb filament glow!
+            r = 255; g = 244; b = 204;
+            glowFlag = 1; gr = 255; gg = 236; gb = 172; gs = 1.0;
+          } else if (id === ID.neon_gas && (gridCharge[i] > 0 || gridLife[i] > 0)) {
+            r = 255; g = 92; b = 128;
+            glowFlag = 1; gr = 255; gg = 82; gb = 132; gs = 0.92;
           } else if (id === ID.fuel_rod) {
             if (gridTemp[i] > 650) {
-              // Overheating reactor fuel rod glows warning orange-white!
               const hu = Math.min(1, (gridTemp[i] - 650) / 800);
-              r = r + (255 - r) * hu;
-              g = g + (120 - g) * hu;
-              b = b * (1 - hu * 0.7);
+              r = r + (255 - r) * hu; g = g + (120 - g) * hu; b = b * (1 - hu * 0.7);
               glowFlag = 1; gr = 255; gg = 128; gb = 52; gs = 0.92;
             } else if (gridLife[i] > 0) {
-              // Submerged active fuel rod Cherenkov blue core glow!
               r = 92; g = 216; b = 248;
               glowFlag = 1; gr = 68; gg = 196; gb = 255; gs = 0.82;
             }
-          } else if (id === ID.steam_turbine && gridLife[i] > 0) {
+          } else if ((id === ID.steam_turbine || id === ID.water_wheel || id === ID.wind_turbine) && gridLife[i] > 0) {
             r += 32; g += 56; b += 48;
-            glowFlag = 1; gr = 126; gg = 224; gb = 255; gs = 0.62;
+            glowFlag = 1; gr = 126; gg = 224; gb = 255; gs = 0.56;
           } else if (id === ID.fire) {
             const u = Math.min(1, gridLife[i] / 34);
             r = 216 + u * 39; g = 68 + u * 168; b = 34 + u * 86;
           } else if (id === ID.blue_fire) {
             const u = Math.min(1, gridLife[i] / 34);
             r = 86 + u * 124; g = 164 + u * 82; b = 246 + u * 9;
+          } else if (id === ID.purple_fire) {
+            const u = Math.min(1, gridLife[i] / 34);
+            r = 178 + u * 74; g = 74 + u * 112; b = 238 + u * 17;
           } else if (id === ID.cold_fire) {
             const u = Math.min(1, gridLife[i] / 34);
             r = 104 + u * 116; g = 224 + u * 28; b = 246 + u * 9;
@@ -4808,10 +5710,8 @@ window.DorvimEngine = (function () {
             const wave = Math.sin(x * 0.08 + tickCount * 0.05) * 0.5 + 0.5;
             r = 82 + wave * 96; g = 236 - wave * 82; b = 186 + wave * 64;
             glowFlag = 1; gr = r | 0; gg = g | 0; gb = b | 0; gs = 0.65;
-          } else if (id === ID.glitter || id === ID.gold || id === ID.silver || id === ID.mercury || id === ID.diamond) {
-            if (((x * 13 + y * 7 + tAnim) & 15) === 0) {
-              r = Math.min(255, r + 52); g = Math.min(255, g + 50); b = Math.min(255, b + 46);
-            }
+          } else if (id === ID.glitter || id === ID.gold || id === ID.silver || id === ID.mercury || id === ID.diamond || id === ID.molten_gallium) {
+            if (((x * 13 + y * 7 + tAnim) & 15) === 0) { r += 52; g += 50; b += 46; }
           } else if (id === ID.cloner && gridMeta[i] > 0) {
             if (((x + y) & 1) === 0) {
               const mid = gridMeta[i];
@@ -4822,8 +5722,8 @@ window.DorvimEngine = (function () {
             r = r * 0.45 + elR[mid] * 0.55; g = g * 0.45 + elG[mid] * 0.55; b = b * 0.45 + elB[mid] * 0.55;
           }
 
-          if (gridCharge[i] >= 3 && id !== ID.lamp && id !== ID.led && id !== ID.water && id !== ID.heavy_water && id !== ID.salt_water) {
-            r = Math.min(255, r + 88); g = Math.min(255, g + 80); b = Math.min(255, b + 36);
+          if (gridCharge[i] >= 3 && id !== ID.lamp && id !== ID.led && id !== ID.e_wall && id !== ID.tungsten && id !== ID.neon_gas && !elIsWaterLike[id]) {
+            r += 88; g += 80; b += 36;
             if (!glowFlag) { glowFlag = 1; gr = 255; gg = 228; gb = 122; gs = 0.52; }
           }
 
@@ -4845,7 +5745,6 @@ window.DorvimEngine = (function () {
             r = r * 0.42 + 4; g = g * 0.46 + 7; b = b * 0.62 + 13;
           }
 
-          // Fast inline clamp + ABGR little-endian pack
           const ri = r < 0 ? 0 : (r > 255 ? 255 : r | 0);
           const gi = g < 0 ? 0 : (g > 255 ? 255 : g | 0);
           const bi = b < 0 ? 0 : (b > 255 ? 255 : b | 0);
@@ -4853,30 +5752,38 @@ window.DorvimEngine = (function () {
             ? (0xff000000 | (bi << 16) | (gi << 8) | ri) >>> 0
             : ((ri << 24) | (gi << 16) | (bi << 8) | 0xff) >>> 0;
 
-          if (glowFlag && glow32) {
+          if (elIsWaterLike[id] || pat === PAT.CRYSTAL || pat === PAT.TURBINE || glowFlag ||
+              id === ID.glitter || id === ID.gold || id === ID.silver || id === ID.mercury || id === ID.diamond) {
+            chunkHasAnim = true;
+          }
+
+          if (doBloom && glowFlag) {
             const gx = Math.min(tw - 1, (x / 6) | 0);
             const gIdx = gRow + gx;
-            const ga = Math.min(255, (gs * 238) | 0);
+            const ga = Math.min(255, (gs * 236) | 0);
             if (ga > ((glow32[gIdx] >>> 24) & 255)) {
               glow32[gIdx] = packRGBA(gr, gg, gb, ga);
               hasGlow = true;
             }
           }
+            }
+          }
+          chunkAnim[ci] = chunkHasAnim ? 1 : 0;
         }
       }
 
-      simCtx.putImageData(imgData, 0, 0);
+      if (anyChunkDrawn) simCtx.putImageData(imgData, 0, 0);
 
       // =====================================================================
-      // FX Canvas Layer (Bloom, Stars, Shockwaves, Ballistic Cells, Grab HUD)
+      // Lightweight FX Canvas Layer (Skips work cleanly when nothing active!)
       // =====================================================================
       const fw = fxCanvas.width;
       const fh = fxCanvas.height;
       fxCtx.clearRect(0, 0, fw, fh);
 
       if (shakeMag > 0.12) {
-        const sx = (rand() - 0.5) * shakeMag * 1.45;
-        const sy = (rand() - 0.5) * shakeMag * 1.45;
+        const sx = (rand() - 0.5) * shakeMag * 1.4;
+        const sy = (rand() - 0.5) * shakeMag * 1.4;
         simCanvas.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
         shakeMag *= 0.85;
       } else if (shakeMag > 0) {
@@ -4884,7 +5791,29 @@ window.DorvimEngine = (function () {
         simCanvas.style.transform = '';
       }
 
-      // Starry Night Sky + Occasional Shooting Star!
+      // Mode 4: Wind Streamline Vectors Overlay!
+      if (isFlow && hasWind) {
+        fxCtx.save();
+        fxCtx.strokeStyle = 'rgba(130, 232, 224, 0.55)';
+        fxCtx.lineWidth = 1.4;
+        const sx = fw / w, sy = fh / h;
+        for (let wy = 0; wy < windH; wy++) {
+          for (let wx = 0; wx < windW; wx++) {
+            const wi = wy * windW + wx;
+            const vx = windVx[wi], vy = windVy[wi];
+            if (vx * vx + vy * vy < 0.08) continue;
+            const px = (wx * WIND_STEP + 4) * sx;
+            const py = (wy * WIND_STEP + 4) * sy;
+            fxCtx.beginPath();
+            fxCtx.moveTo(px, py);
+            fxCtx.lineTo(px + vx * 6, py + vy * 6);
+            fxCtx.stroke();
+          }
+        }
+        fxCtx.restore();
+      }
+
+      // Starry Night Sky
       if (isNight) {
         fxCtx.save();
         for (let s = 0; s < stars.length; s++) {
@@ -4895,46 +5824,34 @@ window.DorvimEngine = (function () {
             ? `rgba(250, 232, 182, ${twk.toFixed(2)})`
             : `rgba(202, 224, 252, ${twk.toFixed(2)})`;
           const sz = st.big ? 3 : 2;
-          fxCtx.fillRect(st.gx * CELL_SIZE, st.gy * CELL_SIZE, sz, sz);
+          fxCtx.fillRect(st.gx * cellSize, st.gy * cellSize, sz, sz);
         }
-        // Occasional shooting star
         if (!shootingStar && rand() < 0.004) {
-          shootingStar = {
-            x: rand() * fw * 0.7 + fw * 0.1,
-            y: rand() * fh * 0.28 + 10,
-            vx: 5 + rand() * 4,
-            vy: 1.5 + rand() * 2,
-            life: 24
-          };
+          shootingStar = { x: rand() * fw * 0.7 + fw * 0.1, y: rand() * fh * 0.28 + 10, vx: 5 + rand() * 4, vy: 1.5 + rand() * 2, life: 24 };
         }
         if (shootingStar) {
           const ss = shootingStar;
           fxCtx.strokeStyle = `rgba(252, 244, 218, ${(ss.life / 24 * 0.85).toFixed(2)})`;
           fxCtx.lineWidth = 1.6;
-          fxCtx.beginPath();
-          fxCtx.moveTo(ss.x, ss.y);
-          fxCtx.lineTo(ss.x - ss.vx * 4, ss.y - ss.vy * 4);
-          fxCtx.stroke();
+          fxCtx.beginPath(); fxCtx.moveTo(ss.x, ss.y); fxCtx.lineTo(ss.x - ss.vx * 4, ss.y - ss.vy * 4); fxCtx.stroke();
           ss.x += ss.vx; ss.y += ss.vy; ss.life--;
           if (ss.life <= 0) shootingStar = null;
         }
-        // Crescent moon
-        const mx = Math.floor(w * 0.12);
-        const my = Math.floor(h * 0.14);
-        if (inBounds(mx, my) && gridId[my * w + mx] === 0) {
-          const px = mx * CELL_SIZE, py = my * CELL_SIZE;
-          fxCtx.fillStyle = 'rgba(246, 232, 192, 0.16)';
-          fxCtx.beginPath(); fxCtx.arc(px, py, 28, 0, Math.PI * 2); fxCtx.fill();
+        const mx = Math.floor(w * 0.12), my = Math.floor(h * 0.14);
+        if (mx < w && my < h && gridId[my * w + mx] === 0) {
+          const px = mx * cellSize, py = my * cellSize;
+          fxCtx.fillStyle = 'rgba(246, 232, 192, 0.15)';
+          fxCtx.beginPath(); fxCtx.arc(px, py, 26, 0, Math.PI * 2); fxCtx.fill();
           fxCtx.fillStyle = 'rgba(250, 236, 196, 0.9)';
-          fxCtx.beginPath(); fxCtx.arc(px, py, 12, 0, Math.PI * 2); fxCtx.fill();
-          fxCtx.fillStyle = '#090d18';
-          fxCtx.beginPath(); fxCtx.arc(px + 5.5, py - 3, 10.5, 0, Math.PI * 2); fxCtx.fill();
+          fxCtx.beginPath(); fxCtx.arc(px, py, 11, 0, Math.PI * 2); fxCtx.fill();
+          fxCtx.fillStyle = '#070a14';
+          fxCtx.beginPath(); fxCtx.arc(px + 5, py - 3, 10, 0, Math.PI * 2); fxCtx.fill();
         }
         fxCtx.restore();
       }
 
-      // 2-step Mipmap Warm Bloom (ZERO ctx.filter!)
-      if (!isThermal && hasGlow && glowImg) {
+      // Lightweight 2-step Mipmap Bloom (zero CSS filter!)
+      if (doBloom && hasGlow && glowImg) {
         glowTinyCtx.putImageData(glowImg, 0, 0);
         glowMidCtx.clearRect(0, 0, glowMid.width, glowMid.height);
         glowMidCtx.imageSmoothingEnabled = true;
@@ -4943,39 +5860,31 @@ window.DorvimEngine = (function () {
         fxCtx.save();
         fxCtx.globalCompositeOperation = 'screen';
         fxCtx.imageSmoothingEnabled = true;
-        fxCtx.globalAlpha = isNight ? 0.62 : 0.30;
+        fxCtx.globalAlpha = isNight ? 0.6 : 0.28;
         fxCtx.drawImage(glowMid, 0, 0, fw, fh);
         if (isNight) {
-          fxCtx.globalAlpha = 0.26;
+          fxCtx.globalAlpha = 0.24;
           fxCtx.drawImage(glowTiny, 0, 0, fw, fh);
         }
         fxCtx.restore();
       }
 
-      // Ballistic Flying Cells (Shockwave debris, water splashes & Grab throws!)
+      // Ballistic Flying Cells (Water splashes, pressurized jets, bouncy balls, debris!)
       if (flyingCells.length > 0) {
         fxCtx.save();
-        const scaleX = fw / w;
-        const scaleY = fh / h;
+        const scaleX = fw / w, scaleY = fh / h;
         for (let i = 0; i < flyingCells.length; i++) {
-          const fc = flyingCells[i];
-          const id = fc.id;
+          const fc = flyingCells[i], id = fc.id;
           let r = elR[id], g = elG[id], b = elB[id];
           if (elHasPal[id]) {
-            const pal = LIST[id].palette;
-            const c = pal[fc.pal % pal.length];
+            const c = elPalettes[id][fc.pal % elPalLens[id]];
             r = c[0]; g = c[1]; b = c[2];
           }
-          const px = fc.x * scaleX;
-          const py = fc.y * scaleY;
-          // Subtle motion trail for fast splashes/debris
-          if (fc.vx * fc.vx + fc.vy * fc.vy > 3.5) {
-            fxCtx.strokeStyle = `rgba(${r},${g},${b},0.45)`;
+          const px = fc.x * scaleX, py = fc.y * scaleY;
+          if (fc.vx * fc.vx + fc.vy * fc.vy > 3.2) {
+            fxCtx.strokeStyle = `rgba(${r},${g},${b},0.46)`;
             fxCtx.lineWidth = scaleX * 0.85;
-            fxCtx.beginPath();
-            fxCtx.moveTo(px, py);
-            fxCtx.lineTo(px - fc.vx * scaleX * 1.3, py - fc.vy * scaleY * 1.3);
-            fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.moveTo(px, py); fxCtx.lineTo(px - fc.vx * scaleX * 1.25, py - fc.vy * scaleY * 1.25); fxCtx.stroke();
           }
           fxCtx.fillStyle = `rgb(${r},${g},${b})`;
           fxCtx.fillRect(px - scaleX * 0.5, py - scaleY * 0.5, scaleX + 0.5, scaleY + 0.5);
@@ -4983,223 +5892,144 @@ window.DorvimEngine = (function () {
         fxCtx.restore();
       }
 
-      // REAL PROPAGATING SHOCKWAVE VISUALS (Mach front + blast shadow + Wilson condensation!)
+      // Propagating Shockwave Arcs
       if (shockwaves.length > 0) {
         fxCtx.save();
-        const scaleX = fw / w;
-        const scaleY = fh / h;
+        const scaleX = fw / w, scaleY = fh / h;
         for (let i = 0; i < shockwaves.length; i++) {
           const sw = shockwaves[i];
           const progress = sw.curR / sw.maxR;
           const fade = Math.pow(Math.max(0, 1 - progress), 1.15);
-          const cx = sw.cx * scaleX;
-          const cy = sw.cy * scaleY;
-          const rad = sw.curR * scaleX;
-
-          // Draw segmented Mach compression arc honoring per-sector wall occlusion!
+          const cx = sw.cx * scaleX, cy = sw.cy * scaleY, rad = sw.curR * scaleX;
           const segStep = (Math.PI * 2) / SHOCK_SECTORS;
+
           for (let s = 0; s < SHOCK_SECTORS; s++) {
             const secStr = sw.sectors[s];
             if (secStr < 0.1) continue;
-            const a0 = s * segStep;
-            const a1 = a0 + segStep + 0.02;
+            const a0 = s * segStep, a1 = a0 + segStep + 0.02;
             const alpha = fade * secStr;
 
-            // Inner low-pressure refractive dark band
             if (rad > 10) {
               fxCtx.strokeStyle = `rgba(10, 14, 24, ${(alpha * 0.34).toFixed(3)})`;
               fxCtx.lineWidth = Math.max(2, (3 + sw.power * 0.18) * (1 - progress * 0.5));
-              fxCtx.beginPath();
-              fxCtx.arc(cx, cy, rad - 3.5, a0, a1);
-              fxCtx.stroke();
+              fxCtx.beginPath(); fxCtx.arc(cx, cy, rad - 3.5, a0, a1); fxCtx.stroke();
             }
-
-            // Leading compressed white-gold shockwave crest
             fxCtx.strokeStyle = `rgba(${sw.color[0]},${sw.color[1]},${sw.color[2]},${(alpha * 0.72).toFixed(3)})`;
             fxCtx.lineWidth = Math.max(1.5, (2.6 + sw.power * 0.12) * (1 - progress * 0.45));
-            fxCtx.beginPath();
-            fxCtx.arc(cx, cy, rad, a0, a1);
-            fxCtx.stroke();
-
-            // Crisp bright outer Mach hairline
+            fxCtx.beginPath(); fxCtx.arc(cx, cy, rad, a0, a1); fxCtx.stroke();
             fxCtx.strokeStyle = `rgba(255, 252, 244, ${(alpha * 0.85).toFixed(3)})`;
             fxCtx.lineWidth = 1.2;
-            fxCtx.beginPath();
-            fxCtx.arc(cx, cy, rad + 1.5, a0, a1);
-            fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.arc(cx, cy, rad + 1.5, a0, a1); fxCtx.stroke();
           }
 
-          // Wilson condensation mist halo on large explosions!
           if (sw.power >= 18 && progress > 0.15 && progress < 0.72) {
             const wAlpha = Math.sin(((progress - 0.15) / 0.57) * Math.PI) * 0.22;
             fxCtx.strokeStyle = `rgba(232, 244, 255, ${wAlpha.toFixed(3)})`;
             fxCtx.lineWidth = 10 + sw.power * 0.35;
-            fxCtx.beginPath();
-            fxCtx.arc(cx, cy, rad * 0.86, 0, Math.PI * 2);
-            fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.arc(cx, cy, rad * 0.86, 0, Math.PI * 2); fxCtx.stroke();
           }
         }
         fxCtx.restore();
       }
 
-      // Grab ("Agarrar") Live Visual Overlay: held cells + glowing tractor ring!
+      // Grab Live Overlay
       if (grabActive) {
         fxCtx.save();
-        const scaleX = fw / w;
-        const scaleY = fh / h;
-        const cx = grabX * scaleX;
-        const cy = grabY * scaleY;
+        const scaleX = fw / w, scaleY = fh / h;
+        const cx = grabX * scaleX, cy = grabY * scaleY;
         const pr = Math.max(12, grabRadius * scaleX);
 
-        // Soft magnetic pull aura
-        const grad = fxCtx.createRadialGradient(cx, cy, pr * 0.2, cx, cy, pr * 2.1);
-        grad.addColorStop(0, 'rgba(116, 224, 212, 0.20)');
-        grad.addColorStop(0.65, 'rgba(116, 224, 212, 0.08)');
-        grad.addColorStop(1, 'rgba(116, 224, 212, 0)');
-        fxCtx.fillStyle = grad;
-        fxCtx.beginPath();
-        fxCtx.arc(cx, cy, pr * 2.1, 0, Math.PI * 2);
-        fxCtx.fill();
+        fxCtx.strokeStyle = 'rgba(108, 232, 214, 0.24)';
+        fxCtx.lineWidth = 1.5;
+        fxCtx.beginPath(); fxCtx.arc(cx, cy, pr * 2.0, 0, Math.PI * 2); fxCtx.stroke();
 
-        // Render held solid & liquid cells smoothly under cursor
         for (let i = 0; i < grabHeld.length; i++) {
-          const c = grabHeld[i];
-          const id = c.id;
+          const c = grabHeld[i], id = c.id;
           let r = elR[id], g = elG[id], b = elB[id];
           if (elHasPal[id]) {
-            const pal = LIST[id].palette;
-            const col = pal[c.pal % pal.length];
+            const col = elPalettes[id][c.pal % elPalLens[id]];
             r = col[0]; g = col[1]; b = col[2];
           }
-          const px = (grabX + c.dx) * scaleX;
-          const py = (grabY + c.dy) * scaleY;
           fxCtx.fillStyle = `rgb(${r},${g},${b})`;
-          fxCtx.fillRect(px, py, scaleX + 0.5, scaleY + 0.5);
+          fxCtx.fillRect((grabX + c.dx) * scaleX, (grabY + c.dy) * scaleY, scaleX + 0.5, scaleY + 0.5);
         }
 
-        // Animated rotating grab brackets
-        fxCtx.strokeStyle = 'rgba(148, 240, 226, 0.82)';
-        fxCtx.lineWidth = 1.8;
+        fxCtx.strokeStyle = 'rgba(128, 240, 224, 0.88)';
+        fxCtx.lineWidth = 2;
         for (let a = 0; a < 4; a++) {
           const startA = grabPulse * 0.5 + a * (Math.PI * 0.5);
-          fxCtx.beginPath();
-          fxCtx.arc(cx, cy, pr + 4, startA, startA + 0.65);
-          fxCtx.stroke();
+          fxCtx.beginPath(); fxCtx.arc(cx, cy, pr + 4, startA, startA + 0.65); fxCtx.stroke();
         }
         fxCtx.restore();
       }
 
-      // Brief explosive blinding flash on huge blasts (C4 / Nuke / Antimatter)
       if (flashAlpha > 0.01) {
         fxCtx.fillStyle = `rgba(${flashColor},${flashAlpha.toFixed(3)})`;
         fxCtx.fillRect(0, 0, fw, fh);
         flashAlpha *= 0.8;
       }
 
-      // Welcome screen drifting golden fireflies
-      if (welcomeFireflies) {
-        fxCtx.save();
-        for (let k = 0; k < welcomeMotes.length; k++) {
-          const m = welcomeMotes[k];
-          m.x = (m.x + m.vx + 1) % 1;
-          m.y = (m.y + m.vy + 1) % 1;
-          m.phase += 0.04;
-          const a = 0.25 + 0.5 * (0.5 + 0.5 * Math.sin(m.phase));
-          const px = m.x * fw, py = m.y * fh;
-          fxCtx.fillStyle = `rgba(246, 206, 114, ${(a * 0.28).toFixed(2)})`;
-          fxCtx.beginPath(); fxCtx.arc(px, py, m.r * 3.8, 0, Math.PI * 2); fxCtx.fill();
-          fxCtx.fillStyle = `rgba(255, 232, 152, ${a.toFixed(2)})`;
-          fxCtx.fillRect(px - 1.5, py - 1.5, 3, 3);
-        }
-        fxCtx.restore();
-      }
-
-      // Mirror symmetry vertical center guide
       if (mirrorGuide) {
         fxCtx.save();
-        fxCtx.strokeStyle = 'rgba(229, 168, 82, 0.36)';
+        fxCtx.strokeStyle = 'rgba(240, 178, 86, 0.42)';
         fxCtx.lineWidth = 1;
         fxCtx.setLineDash([5, 6]);
-        fxCtx.beginPath();
-        fxCtx.moveTo(fw * 0.5, 0);
-        fxCtx.lineTo(fw * 0.5, fh);
-        fxCtx.stroke();
+        fxCtx.beginPath(); fxCtx.moveTo(fw * 0.5, 0); fxCtx.lineTo(fw * 0.5, fh); fxCtx.stroke();
         fxCtx.restore();
       }
 
-      // Shift straight-line preview guide
       if (linePreview) {
         fxCtx.save();
-        fxCtx.strokeStyle = 'rgba(248, 224, 174, 0.68)';
+        fxCtx.strokeStyle = 'rgba(248, 224, 174, 0.72)';
         fxCtx.lineWidth = 1.5;
         fxCtx.setLineDash([4, 4]);
         fxCtx.beginPath();
-        fxCtx.moveTo(linePreview.x0 * CELL_SIZE + 2, linePreview.y0 * CELL_SIZE + 2);
-        fxCtx.lineTo(linePreview.x1 * CELL_SIZE + 2, linePreview.y1 * CELL_SIZE + 2);
+        fxCtx.moveTo(linePreview.x0 * cellSize + cellSize * 0.5, linePreview.y0 * cellSize + cellSize * 0.5);
+        fxCtx.lineTo(linePreview.x1 * cellSize + cellSize * 0.5, linePreview.y1 * cellSize + cellSize * 0.5);
         fxCtx.stroke();
         fxCtx.restore();
       }
 
-      // Wind air ribbons (swap-remove!)
       if (fxWindLines.length > 0) {
         fxCtx.save();
         fxCtx.lineCap = 'round';
         for (let i = fxWindLines.length - 1; i >= 0; i--) {
           const wl = fxWindLines[i];
-          const alpha = (wl.life / wl.maxLife) * 0.42;
-          fxCtx.strokeStyle = `rgba(214, 240, 238, ${alpha.toFixed(3)})`;
+          fxCtx.strokeStyle = `rgba(214, 240, 238, ${((wl.life / wl.maxLife) * 0.44).toFixed(3)})`;
           fxCtx.lineWidth = 1.8;
-          fxCtx.beginPath();
-          fxCtx.moveTo(wl.x, wl.y);
-          fxCtx.lineTo(wl.x - wl.vx * 3.6, wl.y - wl.vy * 3.6);
-          fxCtx.stroke();
+          fxCtx.beginPath(); fxCtx.moveTo(wl.x, wl.y); fxCtx.lineTo(wl.x - wl.vx * 3.6, wl.y - wl.vy * 3.6); fxCtx.stroke();
           wl.x += wl.vx; wl.y += wl.vy; wl.life--;
-          if (wl.life <= 0) {
-            fxWindLines[i] = fxWindLines[fxWindLines.length - 1];
-            fxWindLines.pop();
-          }
+          if (wl.life <= 0) { fxWindLines[i] = fxWindLines[fxWindLines.length - 1]; fxWindLines.pop(); }
         }
         fxCtx.restore();
       }
 
-      // Soft decorative burst rings
       if (fxRings.length > 0) {
         fxCtx.save();
         for (let i = fxRings.length - 1; i >= 0; i--) {
           const rg = fxRings[i];
           const progress = 1 - rg.life / rg.maxLife;
           const curR = rg.radius + (rg.maxRadius - rg.radius) * (1 - Math.pow(1 - progress, 2));
-          const alpha = (rg.life / rg.maxLife) * 0.55;
-          fxCtx.strokeStyle = `rgba(${rg.r},${rg.g},${rg.b},${alpha.toFixed(3)})`;
+          fxCtx.strokeStyle = `rgba(${rg.r},${rg.g},${rg.b},${((rg.life / rg.maxLife) * 0.55).toFixed(3)})`;
           fxCtx.lineWidth = 2.2 * (1 - progress * 0.6);
-          fxCtx.beginPath();
-          fxCtx.arc(rg.x, rg.y, curR, 0, Math.PI * 2);
-          fxCtx.stroke();
+          fxCtx.beginPath(); fxCtx.arc(rg.x, rg.y, curR, 0, Math.PI * 2); fxCtx.stroke();
           rg.life--;
-          if (rg.life <= 0) {
-            fxRings[i] = fxRings[fxRings.length - 1];
-            fxRings.pop();
-          }
+          if (rg.life <= 0) { fxRings[i] = fxRings[fxRings.length - 1]; fxRings.pop(); }
         }
         fxCtx.restore();
       }
 
-      // Juicy overlay sparks & particles
       if (fxParticles.length > 0) {
         fxCtx.save();
         for (let i = fxParticles.length - 1; i >= 0; i--) {
           const p = fxParticles[i];
-          const alpha = p.life / p.maxLife;
-          fxCtx.fillStyle = `rgba(${p.r},${p.g},${p.b},${alpha.toFixed(3)})`;
+          fxCtx.fillStyle = `rgba(${p.r},${p.g},${p.b},${(p.life / p.maxLife).toFixed(3)})`;
           fxCtx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
           p.x += p.vx; p.y += p.vy;
           if (!zeroG) p.vy += 0.08;
           p.vx *= 0.985;
           p.life--;
-          if (p.life <= 0) {
-            fxParticles[i] = fxParticles[fxParticles.length - 1];
-            fxParticles.pop();
-          }
+          if (p.life <= 0) { fxParticles[i] = fxParticles[fxParticles.length - 1]; fxParticles.pop(); }
         }
         fxCtx.restore();
       }
@@ -5238,15 +6068,22 @@ window.DorvimEngine = (function () {
       gridMeta.set(st.meta);
       if (st.life) gridLife.set(st.life);
       gridCharge.fill(0);
+      gridVx.fill(0);
+      gridVy.fill(0);
+      gridPress.fill(0);
       chunkWeather.fill(0);
+      chunkEco.fill(0);
       portalsDirty = true;
+      wifiDirty = true;
       for (let i = 0; i < size; i++) {
         const id = gridId[i];
         if (id === 0) { gridVar[i] = 0; gridPal[i] = 0; continue; }
         const el = LIST[id];
         if (!gridVar[i] && el.varAmt) gridVar[i] = (((rand() * 2 - 1) * el.varAmt) | 0);
-        if (el.palette && gridPal[i] >= el.palette.length) gridPal[i] = 0;
-        if (elWeatherable[id]) chunkWeather[((i / w) >> 4) * cw + ((i % w) >> 4)] = 1;
+        if (elPalLens[id] && gridPal[i] >= elPalLens[id]) gridPal[i] = 0;
+        const ci = ((i / w) >> 4) * cw + ((i % w) >> 4);
+        if (elWeatherable[id]) chunkWeather[ci] = 1;
+        if (elSlowEco[id]) chunkEco[ci] = 1;
       }
       wakeAll();
       return true;
@@ -5259,24 +6096,15 @@ window.DorvimEngine = (function () {
       const tctx = thumbCanvas.getContext('2d');
       tctx.imageSmoothingEnabled = false;
       tctx.drawImage(simCanvas, 0, 0, 96, 60);
-
-      return {
-        w, h,
-        rle: encodeRLE(),
-        thumb: thumbCanvas.toDataURL('image/png'),
-        savedAt: Date.now()
-      };
+      return { w, h, rle: encodeRLE(), thumb: thumbCanvas.toDataURL('image/png'), savedAt: Date.now() };
     }
 
     function importSnapshot(snap) {
       if (!snap || !snap.rle) return false;
       clear();
       const tokens = snap.rle.split(',');
-      const sw = snap.w || w;
-      const sh = snap.h || h;
-      const yOff = h - sh;
-      const xOff = Math.floor((w - sw) * 0.5);
-
+      const sw = snap.w || w, sh = snap.h || h;
+      const yOff = h - sh, xOff = Math.floor((w - sw) * 0.5);
       let idx = 0;
       for (let t = 0; t < tokens.length; t++) {
         const tok = tokens[t];
@@ -5286,24 +6114,21 @@ window.DorvimEngine = (function () {
         if (val > 0 && val < LIST.length) {
           for (let k = 0; k < len; k++) {
             const p = idx + k;
-            const sx = p % sw;
-            const sy = (p / sw) | 0;
-            const nx = sx + xOff;
-            const ny = sy + yOff;
-            if (inBounds(nx, ny)) {
+            const nx = (p % sw) + xOff;
+            const ny = ((p / sw) | 0) + yOff;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
               if (val === ID.human_head) {
                 gridId[ny * w + nx] = ID.human_head;
-                gridPal[ny * w + nx] = randInt(LIST[ID.human_head].palette.length);
+                gridPal[ny * w + nx] = randInt(elPalLens[ID.human_head]);
                 wake(nx, ny);
-              } else {
-                setCell(nx, ny, val);
-              }
+              } else setCell(nx, ny, val);
             }
           }
         }
         idx += len;
       }
       portalsDirty = true;
+      wifiDirty = true;
       wakeAll();
       return true;
     }
@@ -5322,19 +6147,30 @@ window.DorvimEngine = (function () {
 
     function getCellOxidation(x, y) {
       if (!inBounds(x, y)) return -1;
-      const i = y * w + x;
-      const id = gridId[i];
-      if (id === ID.copper || id === ID.iron) {
-        return Math.min(100, Math.round((gridLife[i] / 255) * 100));
-      }
+      const i = y * w + x, id = gridId[i];
+      if (id === ID.copper || id === ID.iron) return Math.min(100, Math.round((gridLife[i] / 255) * 100));
       return -1;
     }
 
+    function getCellPressure(x, y) {
+      if (!inBounds(x, y)) return 0;
+      const i = y * w + x;
+      if (elState[gridId[i]] !== STATE.LIQUID) return 0;
+      return Math.max(0, (gridPress[i] - ((512 - y) << 2)) >> 2);
+    }
+
+    function countParticles() {
+      let n = 0;
+      for (let i = 0; i < size; i++) if (gridId[i] !== 0) n++;
+      return n;
+    }
+
     return {
-      CELL_SIZE,
+      get CELL_SIZE() { return cellSize; },
       VIEW_NORMAL,
       VIEW_THERMAL,
       VIEW_NIGHT,
+      VIEW_FLOW,
       resize,
       clear,
       step,
@@ -5362,27 +6198,36 @@ window.DorvimEngine = (function () {
       getCellId: (x, y) => inBounds(x, y) ? gridId[y * w + x] : 0,
       getCellTemp: (x, y) => inBounds(x, y) ? gridTemp[y * w + x] : AMBIENT_TEMP,
       getCellOxidation,
+      getCellPressure,
+      getCellVx: (x, y) => inBounds(x, y) ? gridVx[y * w + x] : 0,
+      getCellVy: (x, y) => inBounds(x, y) ? gridVy[y * w + x] : 0,
       setCellMeta: (x, y, m) => { if (inBounds(x, y)) { gridMeta[y * w + x] = m; wake(x, y); } },
       getShockwaveCount: () => shockwaves.length,
       getFlyingCount: () => flyingCells.length,
       getGrabHeldCount: () => grabHeld.length,
+      getPerfInfo: () => ({ awakeChunks: lastAwakeChunks, totalChunks: cTotal, w, h, cellSize }),
+      countParticles,
+      setOnDiscover: (cb) => { onDiscoverCallback = cb; },
+      resetDiscoveredSeen: () => { discoveredSeen.fill(0); },
       isPaused: () => paused,
       setPaused: (v) => { paused = !!v; },
       getViewMode: () => viewMode,
-      setViewMode: (m) => { viewMode = m % 3; },
+      setViewMode: (m) => { viewMode = ((m % 4) + 4) % 4; fullRenderDirty = true; },
       isZeroG: () => zeroG,
       setZeroG: (v) => { zeroG = !!v; wakeAll(); },
+      isBloomEnabled: () => bloomEnabled,
+      setBloomEnabled: (v) => { bloomEnabled = !!v; fullRenderDirty = true; },
       setMirrorGuide: (v) => { mirrorGuide = !!v; },
-      setWelcomeFireflies: (v) => { welcomeFireflies = !!v; },
       setLinePreview: (lp) => { linePreview = lp; }
     };
   }
 
   return {
     createEngine,
-    CELL_SIZE,
+    BASE_CELL_SIZE,
     VIEW_NORMAL,
     VIEW_THERMAL,
-    VIEW_NIGHT
+    VIEW_NIGHT,
+    VIEW_FLOW
   };
 })();

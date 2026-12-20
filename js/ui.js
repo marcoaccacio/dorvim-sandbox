@@ -1,6 +1,5 @@
 /* ==========================================================================
-   Dorvim Sandbox — Tactile Indie UI Controller & Handcrafted SVG Icons
-   Grab (Agarrar) tool, Undo/Redo, Mirror, Speed, Zero-G, Oxidation HUD
+   Dorvim Sandbox — Tactile Indie Studio UI, Almanac, Recents & Controls
    ========================================================================== */
 
 window.DorvimUI = (function () {
@@ -10,32 +9,38 @@ window.DorvimUI = (function () {
   const Dioramas = window.DorvimDioramas;
 
   const SAVE_KEY = 'dorvim_sandbox_slots_v1';
+  const ALMANAC_KEY = 'dorvim_sandbox_almanac_v1';
   const SLOT_COUNT = 3;
   const MAX_UNDO = 12;
+  const MAX_RECENTS = 7;
   const SPEEDS = [0.5, 1, 2];
 
   const ICONS = {
-    play:     '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13l11-6.5z"/></svg>',
-    pause:    '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2"/></svg>',
-    step:     '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 6v12l8.5-6z"/><rect x="15.5" y="6" width="3.2" height="12" rx="1"/></svg>',
-    undo:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
-    clear:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"/><path d="M6.5 7l1 12.5A1.5 1.5 0 0 0 9 21h6a1.5 1.5 0 0 0 1.5-1.5L17.5 7"/></svg>',
-    worlds:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18l5.5-8 4.5 5.5 3.5-4.5L21 18z"/><circle cx="8" cy="7" r="2"/></svg>',
+    play:        '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13l11-6.5z"/></svg>',
+    pause:       '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4.5" height="14" rx="1"/><rect x="13.5" y="5" width="4.5" height="14" rx="1"/></svg>',
+    step:        '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 6v12l8.5-6z"/><rect x="15.5" y="6" width="3.2" height="12" rx="1"/></svg>',
+    undo:        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+    clear:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"/><path d="M6.5 7l1 12.5A1.5 1.5 0 0 0 9 21h6a1.5 1.5 0 0 0 1.5-1.5L17.5 7"/></svg>',
+    worlds:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18l5.5-8 4.5 5.5 3.5-4.5L21 18z"/><circle cx="8" cy="7" r="2"/></svg>',
+    almanac:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/><path d="M9 7.5h6M9 11h4"/></svg>',
     viewNormal:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>',
     viewThermal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0z"/></svg>',
     viewNight:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
-    gravity:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><ellipse cx="12" cy="12" rx="10" ry="3.8" transform="rotate(-24 12 12)"/></svg>',
-    mirror:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M8.5 7.5L4 12l4.5 4.5z"/><path d="M15.5 7.5L20 12l-4.5 4.5z"/></svg>',
-    save:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><rect x="8" y="13" width="8" height="7" rx="1"/></svg>',
-    photo:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.5" r="3.2"/></svg>',
-    soundOn:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
-    soundOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M21 9l-6 6M15 9l6 6"/></svg>',
-    eyeOff:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.8 5.2A10.2 10.2 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-3.3 4.3"/><path d="M6.3 6.3C4.1 8 2.5 12 2.5 12s3.5 7 9.5 7c1.6 0 3-.4 4.2-1"/></svg>',
-    eyeOn:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="2.8"/></svg>',
-    search:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>',
+    viewFlow:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8c3-3 6 3 9 0s6 3 9 0"/><path d="M3 14c3-3 6 3 9 0s6 3 9 0"/><path d="M3 19c3-2 6 2 9 0"/></svg>',
+    gravity:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><ellipse cx="12" cy="12" rx="10" ry="3.8" transform="rotate(-24 12 12)"/></svg>',
+    bloom:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
+    replace:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="10" height="10" rx="1"/><rect x="10" y="10" width="10" height="10" rx="1" fill="currentColor" fill-opacity="0.35"/></svg>',
+    mirror:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M8.5 7.5L4 12l4.5 4.5z"/><path d="M15.5 7.5L20 12l-4.5 4.5z"/></svg>',
+    save:        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><rect x="8" y="13" width="8" height="7" rx="1"/></svg>',
+    photo:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.5" r="3.2"/></svg>',
+    soundOn:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
+    soundOff:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M21 9l-6 6M15 9l6 6"/></svg>',
+    eyeOff:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.8 5.2A10.2 10.2 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-3.3 4.3"/><path d="M6.3 6.3C4.1 8 2.5 12 2.5 12s3.5 7 9.5 7c1.6 0 3-.4 4.2-1"/></svg>',
+    eyeOn:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+    search:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>',
 
     shapeCircle: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="6.5"/></svg>',
-    shapeSquare: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.8"/></svg>',
+    shapeSquare: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>',
     shapeSpray:  '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="2"/><circle cx="7.5" cy="9" r="1.5"/><circle cx="16.5" cy="9" r="1.5"/><circle cx="8" cy="15.5" r="1.5"/><circle cx="16.5" cy="15.5" r="1.5"/><circle cx="12" cy="6.5" r="1.3"/><circle cx="12" cy="17.5" r="1.3"/></svg>',
 
     tool_brush: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 3.5a2.1 2.1 0 0 1 3 3L11 17l-4.5 1.2L7.7 13.7z"/></svg>',
@@ -55,6 +60,7 @@ window.DorvimUI = (function () {
     cat_life:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c1-7 6-13 14-14-1 8-7 13-14 14z"/><path d="M5 19l6-6"/></svg>',
     cat_food:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13a8 5.5 0 0 1 16 0v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M9 9.5v2M12 8.8v2.2M15 9.5v2"/></svg>',
     cat_building:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/><path d="M3.5 12h17M12 5.5V12M8 12v6.5M16 12v6.5"/></svg>',
+    cat_chemistry:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v5.5L5 18a2 2 0 0 0 1.7 3h10.6A2 2 0 0 0 19 18l-5-9.5V3"/><path d="M7.5 14.5h9"/></svg>',
     cat_energy:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c2.8 3.2 5.5 6 5.5 10a5.5 5.5 0 1 1-11 0c0-2.5 1.3-4.6 2.7-6 .3 1.5 1.2 2.4 2.1 2.4.1-2.5.7-4.5.7-6.4z"/></svg>',
     cat_explosives: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="14" r="6"/><path d="M14.5 9.5l2-2M17.5 4.5l1-1.5M19.5 7l1.5-.5M16 4l-.5-1.5"/></svg>',
     cat_machines:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.3M12 18.2v2.3M3.5 12h2.3M18.2 12h2.3M6 6l1.7 1.7M16.3 16.3L18 18M18 6l-1.7 1.7M7.7 16.3L6 18"/></svg>',
@@ -66,15 +72,17 @@ window.DorvimUI = (function () {
 
   function createUI(engine) {
     const state = {
-      activeCat: 'terrain',
-      activeElemId: E.ID.sand,
+      activeCat: 'liquids',
+      activeElemId: E.ID.water,
       activeTool: 'brush',
       brushSize: 5,
       brushShape: 'circle',
       mirror: false,
-      speedIdx: 1, // 1x
+      replaceMode: false,
+      speedIdx: 1,
       searchQuery: '',
       hudHidden: false,
+      hintDismissed: false,
       pointerDown: false,
       pointerButton: 0,
       lastGx: null,
@@ -85,7 +93,9 @@ window.DorvimUI = (function () {
       hoverGx: -1,
       hoverGy: -1,
       undoStack: [],
-      redoStack: []
+      redoStack: [],
+      recents: [E.ID.water, E.ID.sand, E.ID.concrete, E.ID.fire, E.ID.tnt, E.ID.vinegar, E.ID.baking_soda],
+      discovered: loadDiscovered()
     };
 
     const app = document.getElementById('app');
@@ -93,7 +103,9 @@ window.DorvimUI = (function () {
     const simCanvas = document.getElementById('sim-canvas');
     const cursorRing = document.getElementById('cursor-ring');
     const cursorPip = document.getElementById('cursor-pip');
+    const welcomeHint = document.getElementById('welcome-hint');
 
+    const fpsBadge = document.getElementById('fps-badge');
     const pausePill = document.getElementById('pause-pill');
     const pauseLabel = document.getElementById('pause-label');
     const zerogPill = document.getElementById('zerog-pill');
@@ -114,8 +126,12 @@ window.DorvimUI = (function () {
     const btnDioramas = document.getElementById('btn-dioramas');
     const icoDioramas = document.getElementById('ico-dioramas');
     const txtDioramas = document.getElementById('txt-dioramas');
+    const btnAlmanac = document.getElementById('btn-almanac');
+    const icoAlmanac = document.getElementById('ico-almanac');
+    const txtAlmanac = document.getElementById('txt-almanac');
     const btnView = document.getElementById('btn-view');
     const btnGravity = document.getElementById('btn-gravity');
+    const btnBloom = document.getElementById('btn-bloom');
     const btnSaves = document.getElementById('btn-saves');
     const btnPhoto = document.getElementById('btn-photo');
     const btnSound = document.getElementById('btn-sound');
@@ -126,6 +142,12 @@ window.DorvimUI = (function () {
     const popoverDioramas = document.getElementById('popover-dioramas');
     const dioramaTitle = document.getElementById('diorama-title');
     const dioramaList = document.getElementById('diorama-list');
+    const popoverAlmanac = document.getElementById('popover-almanac');
+    const almanacTitle = document.getElementById('almanac-title');
+    const almanacCount = document.getElementById('almanac-count');
+    const almanacSub = document.getElementById('almanac-sub');
+    const almanacList = document.getElementById('almanac-list');
+    const btnAlmanacReset = document.getElementById('btn-almanac-reset');
     const popoverSaves = document.getElementById('popover-saves');
     const savesTitle = document.getElementById('saves-title');
     const savesList = document.getElementById('saves-list');
@@ -134,12 +156,15 @@ window.DorvimUI = (function () {
     const categoryTabs = document.getElementById('category-tabs');
     const toolStrip = document.getElementById('tool-strip');
     const btnBrushShape = document.getElementById('btn-brush-shape');
+    const btnReplace = document.getElementById('btn-replace');
     const btnMirror = document.getElementById('btn-mirror');
     const brushSlider = document.getElementById('brush-slider');
     const brushValue = document.getElementById('brush-value');
+    const recentStrip = document.getElementById('recent-strip');
     const activeSwatch = document.getElementById('active-swatch');
     const activeName = document.getElementById('active-name');
     const activeState = document.getElementById('active-state');
+    const activeHint = document.getElementById('active-hint');
     const icoSearch = document.getElementById('ico-search');
     const searchInput = document.getElementById('search-input');
     const searchClear = document.getElementById('search-clear');
@@ -147,22 +172,145 @@ window.DorvimUI = (function () {
 
     let toastTimer = null;
 
-    function showToast(text) {
+    function loadDiscovered() {
+      try {
+        const raw = localStorage.getItem(ALMANAC_KEY);
+        if (raw) return new Set(JSON.parse(raw));
+      } catch (_) {}
+      return new Set();
+    }
+
+    function saveDiscovered() {
+      try {
+        localStorage.setItem(ALMANAC_KEY, JSON.stringify(Array.from(state.discovered)));
+      } catch (_) {}
+    }
+
+    function dismissWelcomeHint() {
+      if (state.hintDismissed) return;
+      state.hintDismissed = true;
+      if (welcomeHint) {
+        welcomeHint.classList.add('fade-out');
+        setTimeout(() => welcomeHint.classList.add('hidden'), 300);
+      }
+    }
+
+    function showToast(text, isDiscover) {
       toastEl.textContent = text;
+      toastEl.classList.toggle('discover-toast', !!isDiscover);
       toastEl.classList.remove('hidden');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 1550);
+      toastTimer = setTimeout(() => toastEl.classList.add('hidden'), isDiscover ? 2200 : 1500);
     }
 
     function closePopovers() {
       popoverDioramas.classList.add('hidden');
+      popoverAlmanac.classList.add('hidden');
       popoverSaves.classList.add('hidden');
       btnDioramas.classList.remove('active');
+      btnAlmanac.classList.remove('active');
       btnSaves.classList.remove('active');
     }
 
+    // Hook Engine Discovery Callback -> Reaction Almanac!
+    engine.setOnDiscover((resultKey) => {
+      const matching = E.RECIPE_BY_RESULT[resultKey];
+      if (!matching) return;
+      let unlockedNew = false;
+      for (let i = 0; i < matching.length; i++) {
+        if (!state.discovered.has(matching[i].id)) {
+          state.discovered.add(matching[i].id);
+          unlockedNew = true;
+        }
+      }
+      if (unlockedNew) {
+        saveDiscovered();
+        updateAlmanacCounter();
+        if (!popoverAlmanac.classList.contains('hidden')) buildAlmanacList();
+        if (Audio.playDiscover) Audio.playDiscover();
+        showToast(`✦ ${I18n.t('discovered_toast')} ${I18n.elemName(resultKey)}`, true);
+      }
+    });
+
+    function updateAlmanacCounter() {
+      const total = E.RECIPES.length;
+      const done = state.discovered.size;
+      const txt = `${done}/${total}`;
+      txtAlmanac.textContent = txt;
+      almanacCount.textContent = txt;
+    }
+
+    function buildAlmanacList() {
+      almanacList.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      E.RECIPES.forEach(rec => {
+        const unlocked = state.discovered.has(rec.id);
+        const row = document.createElement('div');
+        row.className = 'recipe-row' + (unlocked ? ' unlocked' : '');
+
+        const elA = E.byKey[rec.a];
+        const elB = E.byKey[rec.b];
+        const elR = E.byKey[rec.result];
+
+        const pillA = document.createElement('span');
+        pillA.className = 'recipe-pill';
+        const dotA = document.createElement('span');
+        dotA.className = 'recipe-dot';
+        dotA.style.background = elA ? E.getSwatchCss(elA) : '#666';
+        pillA.appendChild(dotA);
+        pillA.appendChild(document.createTextNode(I18n.elemName(rec.a)));
+
+        const plus = document.createElement('span');
+        plus.className = 'recipe-op';
+        plus.textContent = '+';
+
+        const pillB = document.createElement('span');
+        pillB.className = 'recipe-pill' + (unlocked ? '' : ' recipe-locked');
+        if (unlocked && elB) {
+          const dotB = document.createElement('span');
+          dotB.className = 'recipe-dot';
+          dotB.style.background = E.getSwatchCss(elB);
+          pillB.appendChild(dotB);
+          pillB.appendChild(document.createTextNode(I18n.elemName(rec.b)));
+        } else {
+          pillB.textContent = I18n.t('almanac_unknown');
+        }
+
+        const arrow = document.createElement('span');
+        arrow.className = 'recipe-op';
+        arrow.textContent = '→';
+
+        const res = document.createElement('span');
+        res.className = 'recipe-pill recipe-result' + (unlocked ? '' : ' recipe-locked');
+        if (unlocked && elR) {
+          const dotR = document.createElement('span');
+          dotR.className = 'recipe-dot';
+          dotR.style.background = E.getSwatchCss(elR);
+          res.appendChild(dotR);
+          res.appendChild(document.createTextNode(I18n.elemName(rec.result)));
+        } else {
+          res.textContent = I18n.t('almanac_unknown');
+        }
+
+        row.appendChild(pillA);
+        row.appendChild(plus);
+        row.appendChild(pillB);
+        row.appendChild(arrow);
+        row.appendChild(res);
+
+        if (unlocked && elR && !elR.hidden) {
+          row.addEventListener('click', () => {
+            selectElement(elR.id);
+            closePopovers();
+          });
+        }
+        frag.appendChild(row);
+      });
+      almanacList.appendChild(frag);
+    }
+
     // -----------------------------------------------------------------------
-    // Undo / Redo Ring Buffer
+    // Undo / Redo & Recents
     // -----------------------------------------------------------------------
     function pushUndo() {
       state.undoStack.push(engine.captureUndoState());
@@ -174,8 +322,7 @@ window.DorvimUI = (function () {
     function doUndo() {
       if (state.undoStack.length === 0) return;
       state.redoStack.push(engine.captureUndoState());
-      const prev = state.undoStack.pop();
-      engine.restoreUndoState(prev);
+      engine.restoreUndoState(state.undoStack.pop());
       btnUndo.disabled = state.undoStack.length === 0;
       Audio.playClick(0.9);
       showToast(I18n.t('toast_undo'));
@@ -184,27 +331,73 @@ window.DorvimUI = (function () {
     function doRedo() {
       if (state.redoStack.length === 0) return;
       state.undoStack.push(engine.captureUndoState());
-      const next = state.redoStack.pop();
-      engine.restoreUndoState(next);
+      engine.restoreUndoState(state.redoStack.pop());
       btnUndo.disabled = false;
       Audio.playClick(1.12);
       showToast(I18n.t('toast_redo'));
     }
 
+    function pushRecent(elemId) {
+      const el = E.list[elemId];
+      if (!el || el.id === 0 || el.key === 'human_head') return;
+      const idx = state.recents.indexOf(elemId);
+      if (idx !== -1) state.recents.splice(idx, 1);
+      state.recents.unshift(elemId);
+      if (state.recents.length > MAX_RECENTS) state.recents.pop();
+      buildRecentStrip();
+    }
+
+    function selectElement(elemId, playSoundIdx) {
+      const el = E.list[elemId];
+      if (!el) return;
+      if (playSoundIdx != null) Audio.playSelect(playSoundIdx);
+      state.activeElemId = el.id;
+      if (!el.hidden) state.activeCat = el.cat;
+      if (state.activeTool !== 'brush' && state.activeTool !== 'fill') {
+        state.activeTool = 'brush';
+        buildToolStrip();
+      }
+      pushRecent(el.id);
+      buildCategoryTabs();
+      buildElementPalette();
+      updateActiveBadge();
+      updateCursorStyle(false);
+    }
+
+    function buildRecentStrip() {
+      recentStrip.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      state.recents.forEach(id => {
+        const el = E.list[id];
+        if (!el) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isSel = id === state.activeElemId && (state.activeTool === 'brush' || state.activeTool === 'fill');
+        btn.className = 'recent-dot-btn' + (isSel ? ' active' : '');
+        btn.style.background = E.getSwatchCss(el);
+        btn.setAttribute('data-tip', 'recent');
+        btn.setAttribute('data-tip-text', I18n.elemName(el.key));
+        btn.addEventListener('click', () => selectElement(id, 3));
+        frag.appendChild(btn);
+      });
+      recentStrip.appendChild(frag);
+    }
+
     // -----------------------------------------------------------------------
-    // Lightweight Toolbar Refresh vs Full Language Rebuild
+    // Toolbar, Palette & Badges
     // -----------------------------------------------------------------------
     function updateActiveBadge() {
       if (state.activeTool !== 'brush' && state.activeTool !== 'fill') {
         activeSwatch.style.background =
-          state.activeTool === 'grab' ? '#5cd4c4' :
-          state.activeTool === 'heat' ? '#f6944c' :
-          state.activeTool === 'cool' ? '#7cccee' :
-          state.activeTool === 'erase' ? '#df6c58' : '#e8ad56';
+          state.activeTool === 'grab' ? '#48cfb8' :
+          state.activeTool === 'heat' ? '#f28a44' :
+          state.activeTool === 'cool' ? '#6cc8f0' :
+          state.activeTool === 'erase' ? '#df5b52' : '#e87a4a';
         activeName.textContent = state.activeTool === 'grab'
           ? I18n.t('tool_grab_short')
           : I18n.t('tool_' + state.activeTool).replace(/\s*\(.*\)$/, '');
         activeState.textContent = `${state.brushSize}px`;
+        activeHint.classList.add('hidden');
         return;
       }
       const el = E.list[state.activeElemId];
@@ -212,6 +405,13 @@ window.DorvimUI = (function () {
       activeSwatch.style.background = E.getSwatchCss(el);
       activeName.textContent = I18n.elemName(el.key);
       activeState.textContent = I18n.t('state_' + el.state);
+      const hint = I18n.elemHint(el.key);
+      if (hint) {
+        activeHint.textContent = hint;
+        activeHint.classList.remove('hidden');
+      } else {
+        activeHint.classList.add('hidden');
+      }
     }
 
     function refreshToolbarState() {
@@ -223,9 +423,11 @@ window.DorvimUI = (function () {
       btnUndo.disabled = state.undoStack.length === 0;
 
       const vm = engine.getViewMode();
-      btnView.innerHTML = vm === 0 ? ICONS.viewNormal : (vm === 1 ? ICONS.viewThermal : ICONS.viewNight);
+      btnView.innerHTML = vm === 0 ? ICONS.viewNormal
+        : (vm === 1 ? ICONS.viewThermal : (vm === 2 ? ICONS.viewNight : ICONS.viewFlow));
       btnView.classList.toggle('active', vm !== 0);
-      const vmText = vm === 0 ? '' : (vm === 1 ? I18n.t('view_thermal') : I18n.t('view_night'));
+      const vmText = vm === 0 ? ''
+        : (vm === 1 ? I18n.t('view_thermal') : (vm === 2 ? I18n.t('view_night') : I18n.t('view_flow')));
       viewLabel.textContent = vmText;
       viewPill.classList.toggle('hidden', !vmText);
 
@@ -233,10 +435,12 @@ window.DorvimUI = (function () {
       zerogLabel.textContent = I18n.t('zero_g');
       zerogPill.classList.toggle('hidden', !engine.isZeroG());
 
+      btnBloom.classList.toggle('active', engine.isBloomEnabled());
       pauseLabel.textContent = I18n.t('paused');
       pausePill.classList.toggle('hidden', !engine.isPaused());
 
       btnMirror.classList.toggle('active', state.mirror);
+      btnReplace.classList.toggle('active', state.replaceMode);
       btnSound.innerHTML = Audio.isMuted() ? ICONS.soundOff : ICONS.soundOn;
       btnSound.classList.toggle('active', !Audio.isMuted());
       btnLang.textContent = I18n.getLang().toUpperCase();
@@ -249,7 +453,10 @@ window.DorvimUI = (function () {
       btnClear.innerHTML = ICONS.clear;
       icoDioramas.innerHTML = ICONS.worlds;
       txtDioramas.textContent = I18n.t('worlds');
+      icoAlmanac.innerHTML = ICONS.almanac;
       btnGravity.innerHTML = ICONS.gravity;
+      btnBloom.innerHTML = ICONS.bloom;
+      btnReplace.innerHTML = ICONS.replace;
       btnMirror.innerHTML = ICONS.mirror;
       btnSaves.innerHTML = ICONS.save;
       btnPhoto.innerHTML = ICONS.photo;
@@ -258,21 +465,28 @@ window.DorvimUI = (function () {
       icoSearch.innerHTML = ICONS.search;
 
       dioramaTitle.textContent = I18n.t('worlds');
+      almanacTitle.textContent = I18n.t('almanac');
+      almanacSub.textContent = I18n.t('almanac_sub');
+      btnAlmanacReset.textContent = I18n.t('almanac_reset');
       savesTitle.textContent = I18n.t('saves');
       searchInput.placeholder = I18n.t('search_placeholder');
+      if (welcomeHint) welcomeHint.textContent = I18n.t('hint_welcome');
 
+      updateAlmanacCounter();
       refreshBrushShapeIcon();
       refreshToolbarState();
 
       document.querySelectorAll('[data-tip]').forEach(el => {
         const key = el.getAttribute('data-tip');
-        if (key) el.setAttribute('data-tip-text', I18n.t(key));
+        if (key && key !== 'recent') el.setAttribute('data-tip-text', I18n.t(key));
       });
 
       buildCategoryTabs();
       buildToolStrip();
+      buildRecentStrip();
       buildElementPalette();
       buildDioramaCards();
+      buildAlmanacList();
       buildSaveSlots();
       updateCursorStyle(false);
     }
@@ -328,6 +542,7 @@ window.DorvimUI = (function () {
           state.activeTool = tool;
           buildToolStrip();
           buildElementPalette();
+          buildRecentStrip();
           updateActiveBadge();
           updateCursorStyle(false);
         });
@@ -355,26 +570,21 @@ window.DorvimUI = (function () {
         const chip = document.createElement('button');
         chip.type = 'button';
         const isSel = el.id === state.activeElemId && (state.activeTool === 'brush' || state.activeTool === 'fill');
+        const rgb = E.getBaseRgb(el);
         chip.className = 'elem-chip' + (isSel ? ' selected' : '');
+        chip.style.setProperty('--el-col', `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+        const hint = I18n.elemHint(el.key);
+        if (hint) chip.title = hint;
+
         const swatch = document.createElement('span');
-        swatch.className = 'elem-swatch' + (el.glow ? ' glowing' : '');
+        swatch.className = 'elem-swatch';
         swatch.style.background = E.getSwatchCss(el);
         const label = document.createElement('span');
         label.textContent = I18n.elemName(el.key);
         chip.appendChild(swatch);
         chip.appendChild(label);
 
-        chip.addEventListener('click', () => {
-          Audio.playSelect(idx);
-          state.activeElemId = el.id;
-          if (state.activeTool !== 'brush' && state.activeTool !== 'fill') {
-            state.activeTool = 'brush';
-            buildToolStrip();
-          }
-          buildElementPalette();
-          updateActiveBadge();
-          updateCursorStyle(false);
-        });
+        chip.addEventListener('click', () => selectElement(el.id, idx));
         frag.appendChild(chip);
       });
       elementPalette.appendChild(frag);
@@ -385,7 +595,8 @@ window.DorvimUI = (function () {
       Dioramas.LIST.forEach(d => {
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = 'diorama-card' + (d.id === 'nuclear' ? ' featured' : '');
+        const isFeatured = d.id === 'hydro' || d.id === 'chemlab' || d.id === 'nuclear';
+        card.className = 'diorama-card' + (isFeatured ? ' featured' : '');
 
         const prev = document.createElement('div');
         prev.className = 'diorama-preview';
@@ -402,6 +613,7 @@ window.DorvimUI = (function () {
         card.appendChild(prev);
         card.appendChild(name);
         card.addEventListener('click', () => {
+          dismissWelcomeHint();
           pushUndo();
           Audio.playChime();
           Dioramas.load(engine, d.id);
@@ -423,12 +635,8 @@ window.DorvimUI = (function () {
     }
 
     function writeSlots(slots) {
-      try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(slots));
-        return true;
-      } catch (_) {
-        return false;
-      }
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(slots)); return true; }
+      catch (_) { return false; }
     }
 
     function buildSaveSlots() {
@@ -458,8 +666,7 @@ window.DorvimUI = (function () {
         const meta = document.createElement('div');
         meta.className = 'save-meta';
         if (snap && snap.savedAt) {
-          const d = new Date(snap.savedAt);
-          meta.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          meta.textContent = new Date(snap.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         } else {
           meta.textContent = I18n.t('empty_slot');
         }
@@ -489,6 +696,7 @@ window.DorvimUI = (function () {
         bLoad.disabled = !snap;
         bLoad.addEventListener('click', () => {
           if (!snap) return;
+          dismissWelcomeHint();
           pushUndo();
           Audio.playChime();
           engine.importSnapshot(snap);
@@ -498,7 +706,6 @@ window.DorvimUI = (function () {
 
         actions.appendChild(bSave);
         actions.appendChild(bLoad);
-
         row.appendChild(thumbEl);
         row.appendChild(info);
         row.appendChild(actions);
@@ -507,7 +714,7 @@ window.DorvimUI = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Brush Cursor & Pixel Inspector (with live Oxidation readout!)
+    // Brush Cursor & Pixel Inspector (Temp + Hydrostatic Pressure / Oxidation!)
     // -----------------------------------------------------------------------
     function setBrushSize(sz) {
       state.brushSize = Math.max(1, Math.min(24, Math.round(sz)));
@@ -557,8 +764,12 @@ window.DorvimUI = (function () {
       inspectTemp.textContent = `${temp}°C`;
 
       const ox = engine.getCellOxidation(gx, gy);
+      const press = engine.getCellPressure(gx, gy);
       if (ox > 0) {
         inspectExtra.textContent = `${I18n.t('oxidizing')} ${ox}%`;
+        inspectExtra.classList.remove('hidden');
+      } else if (press >= 2) {
+        inspectExtra.textContent = `${I18n.t('pressure')} ${press}`;
         inspectExtra.classList.remove('hidden');
       } else {
         inspectExtra.classList.add('hidden');
@@ -570,17 +781,7 @@ window.DorvimUI = (function () {
       const cid = engine.getCellId(gx, gy);
       if (!cid) return;
       const actualId = cid === E.ID.human_head ? E.ID.human : cid;
-      const el = E.list[actualId];
-      if (!el) return;
-      state.activeElemId = actualId;
-      state.activeTool = 'brush';
-      if (!el.hidden) state.activeCat = el.cat;
-      Audio.playSelect(4);
-      buildCategoryTabs();
-      buildToolStrip();
-      buildElementPalette();
-      updateActiveBadge();
-      updateCursorStyle(false);
+      selectElement(actualId, 4);
     }
 
     function updateLinePreview() {
@@ -589,10 +790,8 @@ window.DorvimUI = (function () {
         state.activeTool !== 'fill' && state.activeTool !== 'pick' && state.activeTool !== 'grab'
       ) {
         engine.setLinePreview({
-          x0: state.shiftAnchorX,
-          y0: state.shiftAnchorY,
-          x1: state.hoverGx,
-          y1: state.hoverGy
+          x0: state.shiftAnchorX, y0: state.shiftAnchorY,
+          x1: state.hoverGx, y1: state.hoverGy
         });
       } else {
         engine.setLinePreview(null);
@@ -600,7 +799,7 @@ window.DorvimUI = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Canvas Pointer Input (including smooth Grab/Agarrar interaction!)
+    // Canvas Pointer Input
     // -----------------------------------------------------------------------
     function clientToGrid(clientX, clientY) {
       const rect = simCanvas.getBoundingClientRect();
@@ -618,6 +817,7 @@ window.DorvimUI = (function () {
     simCanvas.addEventListener('contextmenu', e => e.preventDefault());
 
     simCanvas.addEventListener('pointerdown', e => {
+      dismissWelcomeHint();
       closePopovers();
       Audio.ensureContext();
       simCanvas.setPointerCapture(e.pointerId);
@@ -646,75 +846,64 @@ window.DorvimUI = (function () {
 
       if (effectiveTool === 'grab') {
         engine.startGrab(gx, gy, state.brushSize);
-        state.lastGx = gx;
-        state.lastGy = gy;
+        state.lastGx = gx; state.lastGy = gy;
         return;
       }
 
       if (e.shiftKey && state.shiftAnchorX != null && effectiveTool !== 'fill') {
         engine.applyLine(
           state.shiftAnchorX, state.shiftAnchorY, gx, gy,
-          effectiveTool, state.activeElemId, state.brushSize, state.brushShape, state.mirror
+          effectiveTool, state.activeElemId, state.brushSize, state.brushShape, state.mirror, state.replaceMode
         );
       } else {
-        engine.applyTool(gx, gy, effectiveTool, state.activeElemId, state.brushSize, state.brushShape, gx, gy, state.mirror);
+        engine.applyTool(
+          gx, gy, effectiveTool, state.activeElemId, state.brushSize, state.brushShape,
+          gx, gy, state.mirror, state.replaceMode
+        );
       }
 
-      state.lastGx = gx;
-      state.lastGy = gy;
-      state.shiftAnchorX = gx;
-      state.shiftAnchorY = gy;
+      state.lastGx = gx; state.lastGy = gy;
+      state.shiftAnchorX = gx; state.shiftAnchorY = gy;
     });
 
     simCanvas.addEventListener('pointermove', e => {
       const [gx, gy, lx, ly] = clientToGrid(e.clientX, e.clientY);
-      state.hoverGx = gx;
-      state.hoverGy = gy;
+      state.hoverGx = gx; state.hoverGy = gy;
       state.shiftHeld = e.shiftKey;
       moveCursorRing(lx, ly);
 
-      if (!state.pointerDown) {
-        updateLinePreview();
-        return;
-      }
+      if (!state.pointerDown) { updateLinePreview(); return; }
 
       const effectiveTool = state.pointerButton === 2 ? 'erase' : state.activeTool;
       if (effectiveTool === 'grab') {
         engine.moveGrab(gx, gy, state.brushSize);
-        state.lastGx = gx;
-        state.lastGy = gy;
+        state.lastGx = gx; state.lastGy = gy;
         return;
       }
-
       if (effectiveTool === 'fill' || effectiveTool === 'pick') return;
 
       if (state.lastGx != null && (gx !== state.lastGx || gy !== state.lastGy)) {
         engine.applyLine(
           state.lastGx, state.lastGy, gx, gy,
-          effectiveTool, state.activeElemId, state.brushSize, state.brushShape, state.mirror
+          effectiveTool, state.activeElemId, state.brushSize, state.brushShape, state.mirror, state.replaceMode
         );
-        state.lastGx = gx;
-        state.lastGy = gy;
-        state.shiftAnchorX = gx;
-        state.shiftAnchorY = gy;
+        state.lastGx = gx; state.lastGy = gy;
+        state.shiftAnchorX = gx; state.shiftAnchorY = gy;
       }
     });
 
     function endPointer() {
       if (engine.isGrabbing()) engine.endGrab();
       state.pointerDown = false;
-      state.lastGx = null;
-      state.lastGy = null;
+      state.lastGx = null; state.lastGy = null;
       updateCursorStyle(false);
       updateLinePreview();
     }
 
     simCanvas.addEventListener('pointerup', endPointer);
     simCanvas.addEventListener('pointercancel', endPointer);
-
     simCanvas.addEventListener('pointerleave', () => {
-      state.hoverGx = -1;
-      state.hoverGy = -1;
+      state.hoverGx = -1; state.hoverGy = -1;
       cursorRing.style.transform = 'translate(-9999px, -9999px)';
       inspectPill.classList.add('hidden');
       engine.setLinePreview(null);
@@ -732,9 +921,8 @@ window.DorvimUI = (function () {
           engine.moveGrab(state.lastGx, state.lastGy, state.brushSize);
         } else if (effectiveTool !== 'fill' && effectiveTool !== 'pick' && effectiveTool !== 'wind') {
           engine.applyTool(
-            state.lastGx, state.lastGy,
-            effectiveTool, state.activeElemId, state.brushSize, state.brushShape,
-            state.lastGx, state.lastGy, state.mirror
+            state.lastGx, state.lastGy, effectiveTool, state.activeElemId,
+            state.brushSize, state.brushShape, state.lastGx, state.lastGy, state.mirror, state.replaceMode
           );
         }
       }
@@ -742,7 +930,7 @@ window.DorvimUI = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Controls & Shortcuts
+    // Button Wiring & Keyboard Shortcuts
     // -----------------------------------------------------------------------
     function toggleMirror() {
       state.mirror = !state.mirror;
@@ -750,6 +938,13 @@ window.DorvimUI = (function () {
       Audio.playClick(state.mirror ? 1.15 : 0.92);
       refreshToolbarState();
       showToast(I18n.t(state.mirror ? 'toast_mirror_on' : 'toast_mirror_off'));
+    }
+
+    function toggleReplace() {
+      state.replaceMode = !state.replaceMode;
+      Audio.playClick(state.replaceMode ? 1.15 : 0.92);
+      refreshToolbarState();
+      showToast(I18n.t(state.replaceMode ? 'toast_replace_on' : 'toast_replace_off'));
     }
 
     function toggleZeroG() {
@@ -760,43 +955,39 @@ window.DorvimUI = (function () {
       showToast(I18n.t(next ? 'toast_zero_g_on' : 'toast_zero_g_off'));
     }
 
-    btnPause.addEventListener('click', () => {
-      Audio.playClick(0.95);
-      engine.setPaused(!engine.isPaused());
-      refreshToolbarState();
-    });
+    function toggleAlmanac() {
+      Audio.playClick(1.05);
+      const willOpen = popoverAlmanac.classList.contains('hidden');
+      closePopovers();
+      if (willOpen) {
+        buildAlmanacList();
+        popoverAlmanac.classList.remove('hidden');
+        btnAlmanac.classList.add('active');
+      }
+    }
 
-    btnStep.addEventListener('click', () => {
-      Audio.playClick(1.1);
-      if (!engine.isPaused()) engine.setPaused(true);
-      engine.step();
-      refreshToolbarState();
-    });
-
-    btnSpeed.addEventListener('click', () => {
-      state.speedIdx = (state.speedIdx + 1) % SPEEDS.length;
-      Audio.playClick(0.85 + state.speedIdx * 0.2);
-      refreshToolbarState();
-    });
-
+    btnPause.addEventListener('click', () => { Audio.playClick(0.95); engine.setPaused(!engine.isPaused()); refreshToolbarState(); });
+    btnStep.addEventListener('click', () => { Audio.playClick(1.1); if (!engine.isPaused()) engine.setPaused(true); engine.step(); refreshToolbarState(); });
+    btnSpeed.addEventListener('click', () => { state.speedIdx = (state.speedIdx + 1) % SPEEDS.length; Audio.playClick(0.85 + state.speedIdx * 0.2); refreshToolbarState(); });
     btnUndo.addEventListener('click', doUndo);
-
-    btnClear.addEventListener('click', () => {
-      pushUndo();
-      Audio.playClick(0.85);
-      engine.clear();
-      showToast(I18n.t('toast_cleared'));
-    });
+    btnClear.addEventListener('click', () => { pushUndo(); Audio.playClick(0.85); engine.clear(); showToast(I18n.t('toast_cleared')); });
 
     btnDioramas.addEventListener('click', e => {
       e.stopPropagation();
       Audio.playClick(1.0);
       const willOpen = popoverDioramas.classList.contains('hidden');
       closePopovers();
-      if (willOpen) {
-        popoverDioramas.classList.remove('hidden');
-        btnDioramas.classList.add('active');
-      }
+      if (willOpen) { popoverDioramas.classList.remove('hidden'); btnDioramas.classList.add('active'); }
+    });
+
+    btnAlmanac.addEventListener('click', e => { e.stopPropagation(); toggleAlmanac(); });
+    btnAlmanacReset.addEventListener('click', () => {
+      state.discovered.clear();
+      saveDiscovered();
+      engine.resetDiscoveredSeen();
+      updateAlmanacCounter();
+      buildAlmanacList();
+      Audio.playClick(0.85);
     });
 
     btnSaves.addEventListener('click', e => {
@@ -804,20 +995,19 @@ window.DorvimUI = (function () {
       Audio.playClick(1.0);
       const willOpen = popoverSaves.classList.contains('hidden');
       closePopovers();
-      if (willOpen) {
-        buildSaveSlots();
-        popoverSaves.classList.remove('hidden');
-        btnSaves.classList.add('active');
-      }
+      if (willOpen) { buildSaveSlots(); popoverSaves.classList.remove('hidden'); btnSaves.classList.add('active'); }
     });
 
-    btnView.addEventListener('click', () => {
-      Audio.playClick(1.05);
-      engine.setViewMode((engine.getViewMode() + 1) % 3);
-      refreshToolbarState();
-    });
-
+    btnView.addEventListener('click', () => { Audio.playClick(1.05); engine.setViewMode((engine.getViewMode() + 1) % 4); refreshToolbarState(); });
     btnGravity.addEventListener('click', toggleZeroG);
+    btnBloom.addEventListener('click', () => {
+      const next = !engine.isBloomEnabled();
+      engine.setBloomEnabled(next);
+      Audio.playClick(next ? 1.15 : 0.9);
+      refreshToolbarState();
+      showToast(I18n.t(next ? 'toast_bloom_on' : 'toast_bloom_off'));
+    });
+    btnReplace.addEventListener('click', toggleReplace);
     btnMirror.addEventListener('click', toggleMirror);
 
     btnPhoto.addEventListener('click', () => {
@@ -830,25 +1020,15 @@ window.DorvimUI = (function () {
       showToast(I18n.t('toast_photo'));
     });
 
-    btnSound.addEventListener('click', () => {
-      Audio.toggleMute();
-      refreshToolbarState();
-    });
-
-    btnLang.addEventListener('click', () => {
-      Audio.playClick(1.05);
-      I18n.setLang(I18n.getLang() === 'pt' ? 'en' : 'pt');
-      refreshIconsAndLabels();
-    });
+    btnSound.addEventListener('click', () => { Audio.toggleMute(); refreshToolbarState(); });
+    btnLang.addEventListener('click', () => { Audio.playClick(1.05); I18n.setLang(I18n.getLang() === 'pt' ? 'en' : 'pt'); refreshIconsAndLabels(); });
 
     function toggleHud() {
       state.hudHidden = !state.hudHidden;
       app.classList.toggle('hud-hidden', state.hudHidden);
       btnShowHud.classList.toggle('hidden', !state.hudHidden);
       closePopovers();
-      requestAnimationFrame(() => {
-        engine.resize(stage.clientWidth, stage.clientHeight, true);
-      });
+      requestAnimationFrame(() => engine.resize(stage.clientWidth, stage.clientHeight, true));
     }
 
     btnHideHud.addEventListener('click', () => { Audio.playClick(0.95); toggleHud(); });
@@ -861,9 +1041,7 @@ window.DorvimUI = (function () {
       updateCursorStyle(false);
     });
 
-    brushSlider.addEventListener('input', () => {
-      setBrushSize(parseInt(brushSlider.value, 10) || 5);
-    });
+    brushSlider.addEventListener('input', () => setBrushSize(parseInt(brushSlider.value, 10) || 5));
 
     searchInput.addEventListener('input', () => {
       state.searchQuery = searchInput.value;
@@ -873,116 +1051,75 @@ window.DorvimUI = (function () {
     });
 
     searchClear.addEventListener('click', () => {
-      state.searchQuery = '';
-      searchInput.value = '';
+      state.searchQuery = ''; searchInput.value = '';
       searchClear.classList.add('hidden');
-      buildCategoryTabs();
-      buildElementPalette();
-      searchInput.focus();
+      buildCategoryTabs(); buildElementPalette(); searchInput.focus();
     });
 
     document.addEventListener('click', e => {
       if (!popoverDioramas.contains(e.target) && e.target !== btnDioramas &&
+          !popoverAlmanac.contains(e.target) && e.target !== btnAlmanac &&
           !popoverSaves.contains(e.target) && e.target !== btnSaves) {
         closePopovers();
       }
     });
 
     document.addEventListener('keyup', e => {
-      if (e.key === 'Shift') {
-        state.shiftHeld = false;
-        engine.setLinePreview(null);
-      }
+      if (e.key === 'Shift') { state.shiftHeld = false; engine.setLinePreview(null); }
     });
 
     document.addEventListener('keydown', e => {
       const inInput = document.activeElement === searchInput;
-
-      if (e.key === 'Shift') {
-        state.shiftHeld = true;
-        updateLinePreview();
-      }
+      if (e.key === 'Shift') { state.shiftHeld = true; updateLinePreview(); }
 
       if ((e.ctrlKey || e.metaKey) && !inInput) {
-        if (e.key === 'z' || e.key === 'Z') {
-          e.preventDefault();
-          if (e.shiftKey) doRedo(); else doUndo();
-          return;
-        }
-        if (e.key === 'y' || e.key === 'Y') {
-          e.preventDefault();
-          doRedo();
-          return;
-        }
+        if (e.key === 'z' || e.key === 'Z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
+        if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); doRedo(); return; }
       }
 
       if (e.key === 'Escape') {
         closePopovers();
         if (inInput) {
-          searchInput.value = '';
-          state.searchQuery = '';
-          searchClear.classList.add('hidden');
-          searchInput.blur();
-          buildCategoryTabs();
-          buildElementPalette();
+          searchInput.value = ''; state.searchQuery = '';
+          searchClear.classList.add('hidden'); searchInput.blur();
+          buildCategoryTabs(); buildElementPalette();
         }
         return;
       }
 
       if (inInput) return;
 
-      if (e.key === ' ' || e.key === 'p' || e.key === 'P') {
-        e.preventDefault();
-        engine.setPaused(!engine.isPaused());
-        refreshToolbarState();
-      } else if (e.key === '.' || e.key === '>') {
-        if (!engine.isPaused()) engine.setPaused(true);
-        engine.step();
-        refreshToolbarState();
-      } else if (e.key === 'r' || e.key === 'R') {
-        pushUndo();
-        engine.clear();
-        showToast(I18n.t('toast_cleared'));
-      } else if (e.key === '/' || e.key === 'e' || e.key === 'E') {
-        e.preventDefault();
-        searchInput.focus();
-      } else if (e.key === '1') {
-        engine.setViewMode(0); refreshToolbarState();
-      } else if (e.key === '2') {
-        engine.setViewMode(1); refreshToolbarState();
-      } else if (e.key === '3') {
-        engine.setViewMode(2); refreshToolbarState();
-      } else if (e.key === 'z' || e.key === 'Z') {
-        toggleZeroG();
-      } else if (e.key === 's' || e.key === 'S') {
-        toggleMirror();
-      } else if (e.key === '[' || e.key === '-') {
-        setBrushSize(state.brushSize - 1);
-      } else if (e.key === ']' || e.key === '=' || e.key === '+') {
-        setBrushSize(state.brushSize + 1);
-      } else if (e.key === 'c' || e.key === 'C') {
-        btnPhoto.click();
-      } else if (e.key === 'm' || e.key === 'M') {
-        Audio.toggleMute(); refreshToolbarState();
-      } else if (e.key === 'Tab' || e.key === 'F1') {
-        e.preventDefault();
-        toggleHud();
-      } else if (e.key === 'b' || e.key === 'B') {
-        state.activeTool = 'brush'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      } else if (e.key === 'x' || e.key === 'X') {
-        state.activeTool = 'erase'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      } else if (e.key === 'v' || e.key === 'V') {
-        state.activeTool = 'grab'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      } else if (e.key === 'w' || e.key === 'W') {
-        state.activeTool = 'wind'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      } else if (e.key === 'h' || e.key === 'H') {
-        state.activeTool = 'heat'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      } else if (e.key === 'k' || e.key === 'K') {
-        state.activeTool = 'cool'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      } else if (e.key === 'g' || e.key === 'G') {
-        state.activeTool = 'fill'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false);
-      }
+      if (e.key === ' ' || e.key === 'p' || e.key === 'P') { e.preventDefault(); engine.setPaused(!engine.isPaused()); refreshToolbarState(); }
+      else if (e.key === '.' || e.key === '>') { if (!engine.isPaused()) engine.setPaused(true); engine.step(); refreshToolbarState(); }
+      else if (e.key === 'r' || e.key === 'R') { pushUndo(); engine.clear(); showToast(I18n.t('toast_cleared')); }
+      else if (e.key === '/' || e.key === 'e' || e.key === 'E') { e.preventDefault(); searchInput.focus(); }
+      else if (e.key === '1') { engine.setViewMode(0); refreshToolbarState(); }
+      else if (e.key === '2') { engine.setViewMode(1); refreshToolbarState(); }
+      else if (e.key === '3') { engine.setViewMode(2); refreshToolbarState(); }
+      else if (e.key === '4') { engine.setViewMode(3); refreshToolbarState(); }
+      else if (e.key === 'd' || e.key === 'D') { toggleAlmanac(); }
+      else if (e.key === 'z' || e.key === 'Z') { toggleZeroG(); }
+      else if (e.key === 's' || e.key === 'S') { toggleMirror(); }
+      else if (e.key === 'o' || e.key === 'O') { toggleReplace(); }
+      else if (e.key === '[' || e.key === '-') { setBrushSize(state.brushSize - 1); }
+      else if (e.key === ']' || e.key === '=' || e.key === '+') { setBrushSize(state.brushSize + 1); }
+      else if (e.key === 'c' || e.key === 'C') { btnPhoto.click(); }
+      else if (e.key === 'm' || e.key === 'M') { Audio.toggleMute(); refreshToolbarState(); }
+      else if (e.key === 'Tab' || e.key === 'F1') { e.preventDefault(); toggleHud(); }
+      else if (e.key === 'b' || e.key === 'B') { state.activeTool = 'brush'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
+      else if (e.key === 'x' || e.key === 'X') { state.activeTool = 'erase'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
+      else if (e.key === 'v' || e.key === 'V') { state.activeTool = 'grab'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
+      else if (e.key === 'w' || e.key === 'W') { state.activeTool = 'wind'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
+      else if (e.key === 'h' || e.key === 'H') { state.activeTool = 'heat'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
+      else if (e.key === 'k' || e.key === 'K') { state.activeTool = 'cool'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
+      else if (e.key === 'g' || e.key === 'G') { state.activeTool = 'fill'; buildToolStrip(); buildElementPalette(); updateActiveBadge(); updateCursorStyle(false); }
     });
+
+    function setFps(fps) {
+      if (!fpsBadge) return;
+      fpsBadge.textContent = `${fps} fps`;
+      fpsBadge.style.color = fps >= 50 ? '#82cfa0' : (fps >= 30 ? '#e8bd64' : '#e67268');
+    }
 
     refreshIconsAndLabels();
     setBrushSize(5);
@@ -991,6 +1128,8 @@ window.DorvimUI = (function () {
       refreshIconsAndLabels,
       tickContinuousPaint,
       showToast,
+      dismissWelcomeHint,
+      setFps,
       getSimSpeed: () => SPEEDS[state.speedIdx]
     };
   }
