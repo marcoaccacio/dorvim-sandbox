@@ -2614,6 +2614,164 @@ window.DorvimElements = (function () {
   });
 
   // =========================================================================
+  // v3.0 additions. New elements go at the end so saved worlds keep their ids.
+  // =========================================================================
+  register({
+    key: 'dynamite', cat: 'explosives', state: STATE.POWDER, density: 1.9,
+    color: [196, 52, 44], varAmt: 10, pattern: 'rod', sound: 'powder'
+  });
+  register({
+    key: 'grenade', cat: 'explosives', state: STATE.POWDER, density: 2.6,
+    palette: [[92, 112, 62], [78, 96, 52]], varAmt: 8, sound: 'solid'
+  });
+  register({
+    key: 'rocket', cat: 'explosives', state: STATE.POWDER, density: 1.6,
+    color: [214, 220, 228], varAmt: 6, sound: 'solid'
+  });
+  register({
+    key: 'ice_bomb', cat: 'explosives', state: STATE.POWDER, density: 1.7,
+    palette: [[136, 214, 250], [186, 236, 255]], varAmt: 8,
+    glow: { r: 130, g: 208, b: 255, strength: 0.4 }, sound: 'solid'
+  });
+  register({
+    key: 'water_bomb', cat: 'explosives', state: STATE.POWDER, density: 1.2,
+    palette: [[58, 128, 232], [96, 160, 244]], varAmt: 8, sound: 'liquid'
+  });
+  register({
+    key: 'seed_bomb', cat: 'explosives', state: STATE.POWDER, density: 1.6,
+    palette: [[132, 98, 60], [118, 160, 70]], varAmt: 10, sound: 'powder'
+  });
+  register({
+    key: 'implosion_bomb', cat: 'explosives', state: STATE.POWDER, density: 3.2,
+    palette: [[72, 40, 108], [112, 64, 168]], varAmt: 8,
+    glow: { r: 170, g: 100, b: 255, strength: 0.6 }, sound: 'solid'
+  });
+
+  register({
+    key: 'paint', cat: 'liquids', state: STATE.LIQUID, density: 1.15, dispersion: 2, viscosity: 0.34,
+    palette: [[236, 72, 92], [246, 150, 40], [248, 214, 60], [72, 190, 96], [62, 150, 232], [164, 92, 220]],
+    varAmt: 4, sound: 'liquid'
+  });
+  register({
+    key: 'dried_paint', cat: 'liquids', hidden: true, state: STATE.SOLID, density: 1.4,
+    palette: [[222, 68, 88], [232, 142, 38], [234, 202, 56], [68, 178, 90], [58, 140, 218], [154, 86, 206]],
+    varAmt: 4, flammable: 0.08, burnInto: 'ash', blastResist: 0.2, sound: 'solid'
+  });
+  register({
+    key: 'ferrofluid', cat: 'liquids', state: STATE.LIQUID, density: 2.0, dispersion: 3, viscosity: 0.18,
+    palette: [[30, 30, 38], [46, 46, 58], [20, 20, 28]], varAmt: 6, conduct: 0.5, sound: 'liquid'
+  });
+  register({
+    key: 'resin', cat: 'liquids', state: STATE.LIQUID, density: 1.2, dispersion: 1, viscosity: 0.82,
+    tempVisc: true, color: [212, 142, 40], varAmt: 10, alpha: 0.9, flammable: 0.3, burnInto: 'smoke',
+    sound: 'liquid'
+  });
+  register({
+    key: 'kerosene', cat: 'liquids', state: STATE.LIQUID, density: 0.8, dispersion: 5, viscosity: 0.12,
+    color: [198, 190, 126], varAmt: 6, alpha: 0.82, flammable: 0.62, burnTemp: 190, burnInto: 'fire',
+    sound: 'liquid'
+  });
+  register({
+    key: 'glow_water', cat: 'liquids', state: STATE.LIQUID, density: 1.0, dispersion: 6, viscosity: 0.08,
+    color: [52, 232, 190], varAmt: 10, alpha: 0.9,
+    glow: { r: 70, g: 255, b: 200, strength: 0.8 }, tempHigh: 100, stateHigh: 'steam', sound: 'liquid'
+  });
+
+  register({
+    key: 'fertilizer', cat: 'chemistry', state: STATE.POWDER, density: 1.6,
+    palette: [[150, 128, 82], [176, 156, 104], [120, 102, 66]], varAmt: 10,
+    windFactor: 0.4, sound: 'powder'
+  });
+  register({
+    key: 'extinguisher', cat: 'chemistry', state: STATE.POWDER, density: 0.9,
+    palette: [[244, 240, 246], [232, 214, 232]], varAmt: 6, windFactor: 0.8, sound: 'powder'
+  });
+  register({
+    key: 'iron_filings', cat: 'chemistry', state: STATE.POWDER, density: 3.4,
+    palette: [[96, 98, 104], [128, 130, 136], [70, 72, 80]], varAmt: 10, conduct: 0.9, sound: 'powder'
+  });
+  register({
+    key: 'pop_rocks', cat: 'food', state: STATE.POWDER, density: 1.5,
+    palette: [[244, 92, 150], [250, 140, 190], [190, 70, 200]], varAmt: 10, edible: true, sound: 'powder'
+  });
+  register({
+    key: 'mystery_powder', cat: 'special', state: STATE.POWDER, density: 1.3,
+    palette: [[180, 120, 255], [255, 140, 190], [120, 220, 255], [255, 210, 110]], varAmt: 6,
+    glow: { r: 200, g: 150, b: 255, strength: 0.35 }, sound: 'powder'
+  });
+
+  register({
+    key: 'zombie', cat: 'life', state: STATE.CREATURE, density: 1.05,
+    color: [126, 168, 90], varAmt: 10, flammable: 0.3, burnInto: 'ash', organic: true, sound: 'solid'
+  });
+  register({
+    key: 'rabbit', cat: 'life', state: STATE.CREATURE, density: 0.9,
+    color: [232, 226, 216], varAmt: 8, flammable: 0.35, burnInto: 'cooked_meat', organic: true, sound: 'solid'
+  });
+  register({
+    key: 'penguin', cat: 'life', state: STATE.CREATURE, density: 0.95,
+    palette: [[40, 46, 62], [52, 60, 80]], varAmt: 4, flammable: 0.2, burnInto: 'cooked_meat',
+    organic: true, sound: 'solid'
+  });
+  register({
+    key: 'lily_pad', cat: 'life', state: STATE.POWDER, density: 0.2, buoyant: true,
+    palette: [[72, 156, 74], [90, 176, 82]], varAmt: 8, flammable: 0.2, burnInto: 'ash',
+    organic: true, sound: 'powder'
+  });
+  register({
+    key: 'dandelion', cat: 'life', state: STATE.SOLID, density: 0.6,
+    color: [250, 214, 62], varAmt: 8, flammable: 0.6, burnInto: 'ash', organic: true, sound: 'solid'
+  });
+  register({
+    key: 'cherry_sapling', cat: 'life', state: STATE.SOLID, density: 1.0,
+    color: [206, 118, 140], varAmt: 8, flammable: 0.3, burnInto: 'ember', organic: true, sound: 'solid'
+  });
+  register({
+    key: 'blossom', cat: 'life', hidden: true, state: STATE.SOLID, density: 0.4,
+    palette: [[246, 172, 200], [252, 200, 218], [232, 138, 178]], varAmt: 8,
+    flammable: 0.5, burnInto: 'ash', blastResist: 0.05, organic: true, sound: 'solid'
+  });
+  register({
+    key: 'pine_sapling', cat: 'life', state: STATE.SOLID, density: 1.0,
+    color: [62, 116, 76], varAmt: 8, flammable: 0.35, burnInto: 'ember', organic: true, sound: 'solid'
+  });
+  register({
+    key: 'pine_needles', cat: 'life', hidden: true, state: STATE.SOLID, density: 0.45,
+    palette: [[40, 98, 70], [52, 116, 82], [34, 84, 62]], varAmt: 8,
+    flammable: 0.5, burnInto: 'ember', blastResist: 0.05, organic: true, sound: 'solid'
+  });
+
+  register({
+    key: 'ball_lightning', cat: 'energy', state: STATE.ENERGY, density: -0.01,
+    palette: [[200, 232, 255], [140, 188, 255]], varAmt: 10,
+    glow: { r: 150, g: 200, b: 255, strength: 1.0 }, temp: 600, sound: 'gas'
+  });
+  register({
+    key: 'mini_sun', cat: 'energy', state: STATE.SOLID, density: 4.0,
+    palette: [[255, 236, 120], [255, 196, 60], [255, 250, 200]], varAmt: 10,
+    glow: { r: 255, g: 210, b: 90, strength: 1.0 }, temp: 900, blastResist: 1.0, acidResist: true,
+    sound: 'solid'
+  });
+  register({
+    key: 'wisp', cat: 'energy', state: STATE.ENERGY, density: -0.01,
+    color: [120, 250, 220], varAmt: 10,
+    glow: { r: 80, g: 240, b: 210, strength: 0.9 }, sound: 'gas'
+  });
+
+  register({
+    key: 'geyser', cat: 'machines', state: STATE.SOLID, density: 3.5,
+    color: [110, 138, 156], varAmt: 8, pattern: 'concrete', blastResist: 0.8, sound: 'solid'
+  });
+  register({
+    key: 'volcano_vent', cat: 'machines', state: STATE.SOLID, density: 3.8,
+    color: [92, 56, 52], varAmt: 10, pattern: 'stone', blastResist: 1.0, sound: 'solid'
+  });
+  register({
+    key: 'firework_battery', cat: 'machines', state: STATE.SOLID, density: 2.4,
+    color: [120, 74, 150], varAmt: 8, pattern: 'metal', sound: 'solid'
+  });
+
+  // =========================================================================
   // Discoverable Almanac Recipes (Sandboxels / Alchemy Progression!)
   // =========================================================================
   const RECIPES = [
@@ -2661,8 +2819,34 @@ window.DorvimElements = (function () {
     { id: 'make_rainbow',   result: 'rainbow',          a: 'sunlight',       b: 'water' },
     { id: 'make_brick',     result: 'brick',            a: 'clay',           b: 'fire' },
     { id: 'make_corium',    result: 'corium',           a: 'fuel_rod',       b: 'fire' },
-    { id: 'origin_of_life', result: 'algae',            a: 'primordial_soup',b: 'lightning' }
+    { id: 'origin_of_life', result: 'algae',            a: 'primordial_soup',b: 'lightning' },
+    { id: 'make_dynamite',  result: 'dynamite',         a: 'nitro',          b: 'sawdust' },
+    { id: 'make_fertilizer',result: 'fertilizer',       a: 'saltpeter',      b: 'ash' },
+    { id: 'make_ferrofluid',result: 'ferrofluid',       a: 'iron_filings',   b: 'oil' },
+    { id: 'make_glow_water',result: 'glow_water',       a: 'water',          b: 'firefly' },
+    { id: 'make_pop_rocks', result: 'pop_rocks',        a: 'candy',          b: 'soda' },
+    { id: 'make_ice_bomb',  result: 'ice_bomb',         a: 'bomb',           b: 'liquid_nitrogen' },
+    { id: 'make_water_bomb',result: 'water_bomb',       a: 'balloon',        b: 'water' },
+    { id: 'make_seed_bomb', result: 'seed_bomb',        a: 'gunpowder',      b: 'seed' },
+    { id: 'make_paint',     result: 'paint',            a: 'oil',            b: 'rainbow_sand' },
+    { id: 'make_resin',     result: 'resin',            a: 'sap',            b: 'alcohol' },
+    { id: 'make_extinguisher', result: 'extinguisher',  a: 'baking_soda',    b: 'salt' },
+    { id: 'make_mini_sun',  result: 'mini_sun',         a: 'hydrogen',       b: 'plasma' },
+    { id: 'make_ball_lightning', result: 'ball_lightning', a: 'plasma',      b: 'lightning' },
+    { id: 'make_filings',   result: 'iron_filings',     a: 'rust',           b: 'charcoal' },
+    { id: 'outbreak',       result: 'zombie',           a: 'human',          b: 'virus' },
+    { id: 'make_lily_pad',  result: 'lily_pad',         a: 'algae',          b: 'flower' },
+    { id: 'make_wisp',      result: 'wisp',             a: 'firefly',        b: 'fog' }
   ];
+
+  // The pairs above that did not already react. a turns into the result.
+  function addReaction(a, b, to1, to2, chance) {
+    const el = list[ID[a]];
+    el.reactions = Object.assign({}, el.reactions, { [b]: { to1, to2, chance } });
+  }
+  for (const r of RECIPES.slice(45)) {
+    addReaction(r.a, r.b, r.result, 'empty', r.id === 'outbreak' ? 0.06 : 0.12);
+  }
 
   // Map result key -> recipe indices for instant discovery notifications
   const RECIPE_BY_RESULT = Object.create(null);
