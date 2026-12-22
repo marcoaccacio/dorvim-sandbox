@@ -107,10 +107,10 @@ Pull Requests, relatos de bugs, novos elementos, reações químicas e dioramas 
 Este projeto é **Software Livre (Open Source)** licenciado sob a **GNU General Public License v3.0 (GPL-3.0)** — veja o texto legal completo em [`LICENSE`](LICENSE).
 
 **Em termos simples, o que a licença GPL v3 permite e exige:**
-**Você PODE** jogar, copiar, estudar o código-fonte, modificar, criar seus próprios mods/forks e distribuir o jogo (inclusive comercialmente).
-**Você DEVE** manter **todo projeto derivado que distribuir** também como software livre sob a **mesma licença GNU GPL v3**, disponibilizando o código-fonte completo.
-**Você DEVE** manter os avisos originais de copyright e a cópia da licença [`LICENSE`](LICENSE), além de indicar claramente as modificações feitas.
-  **Sem garantias:** o software é fornecido *"como está"*, sem garantias expressas ou implícitas.
+- ✅ **Você PODE** jogar, copiar, estudar o código-fonte, modificar, criar seus próprios mods/forks e distribuir o jogo (inclusive comercialmente).
+- 📌 **Você DEVE** manter **todo projeto derivado que distribuir** também como software livre sob a **mesma licença GNU GPL v3**, disponibilizando o código-fonte completo.
+- 📌 **Você DEVE** manter os avisos originais de copyright e a cópia da licença [`LICENSE`](LICENSE), além de indicar claramente as modificações feitas.
+- ⚠️ **Sem garantias:** o software é fornecido *"como está"*, sem garantias expressas ou implícitas.
 
 ```text
 Dorvim Sandbox — Simulador Open Source de Física de Partículas e Fluidos
