@@ -3577,8 +3577,21 @@ window.DorvimEngine = (function () {
     };
 
     // Water & Salt Water Electrolysis (Electricity splits water into H2 + O2!)
+    // Gas forms only where current enters the water: at a live electrode, a
+    // battery or a spark. A lightning strike charges a sea without boiling it off.
+    function atElectrode(x, y) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+        const ni = ny * w + nx, nid = gridId[ni];
+        if (nid === ID.battery || nid === ID.spark) return true;
+        if (elState[nid] === STATE.SOLID && elConduct[nid] > 0 && gridCharge[ni] > 0) return true;
+      }
+      return false;
+    }
+
     function fnWaterElectrolysis(x, y, i, id) {
-      if (gridCharge[i] >= 3) {
+      if (gridCharge[i] >= 3 && atElectrode(x, y)) {
         const rate = id === ID.salt_water ? 0.08 : 0.038;
         if (rand() < rate) {
           const outGas = rand() < 0.66 ? ID.hydrogen : ID.oxygen;

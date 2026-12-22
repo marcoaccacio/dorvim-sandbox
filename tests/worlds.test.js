@@ -52,3 +52,32 @@ test('lighting the loose end of the fuse sets off the TNT', () => {
     assert.ok(count(eng, ID.tnt) < before * 0.3, `${w}px: ${count(eng, ID.tnt)} of ${before} TNT left`);
   }
 });
+
+test('lightning does not boil away the whole sea in the storm world', () => {
+  const eng = makeEngine(1280, 540);
+  Worlds.load(eng, 'storm');
+  const sea = count(eng, ID.salt_water);
+  run(eng, 720);
+  assert.ok(count(eng, ID.salt_water) > sea * 0.6, `${count(eng, ID.salt_water)} of ${sea} sea cells left`);
+});
+
+test('powered electrodes and sparks still split water into gas', () => {
+  for (const source of [ID.battery, ID.spark]) {
+    const eng = makeEngine();
+    const h = eng.getHeight();
+    for (let y = h - 12; y < h; y++) {
+      for (let x = 40; x <= 90; x++) eng.setCell(x, y, x === 40 || x === 90 || y === h - 1 ? ID.wall : ID.water);
+    }
+    let gas = 0;
+    for (let k = 0; k < 240; k++) {
+      if (source === ID.spark) eng.setCell(65, h - 8, ID.spark);
+      else if (k === 0) {
+        eng.setCell(64, h - 2, ID.battery);
+        for (let y = h - 9; y < h - 2; y++) eng.setCell(64, y, ID.wire);
+      }
+      eng.step();
+      gas = Math.max(gas, count(eng, ID.hydrogen) + count(eng, ID.oxygen));
+    }
+    assert.ok(gas > 0, `source ${source} produced no gas`);
+  }
+});
