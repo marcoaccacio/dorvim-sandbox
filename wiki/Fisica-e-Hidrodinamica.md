@@ -10,7 +10,7 @@ Diferente de simuladores *falling-sand* básicos em que líquidos apenas escorre
 
 Cada célula líquida armazena três grandezas dinâmicas em *TypedArrays* compactos:
 - `gridVx` (`Int8Array`): momento linear horizontal (`-7` a `+7`)
-- `gridVy` (`Int8Array`): velocidade vertical de queda e impacto
+- `gridVy` (`Int8Array`): velocidade vertical de queda e impacto (a queda acelera aos poucos, até 2 células por tick nos líquidos finos e 1 nos grossos)
 - `gridPress` (`Uint16Array`): carga piezométrica hidrostática (`4 × (512 - y_superfície)`)
 
 ### Lei de Pascal & Vasos Comunicantes (Tubos em U)
@@ -22,10 +22,10 @@ Toda coluna contínua de líquido transmite sua **elevação piezométrica** ver
 > **Teste ao vivo:** abra o mundo **Usina Hidrelétrica** (`?world=hydro&view=flow`) e observe o tubo de vidro em U no canto direito nivelando os braços automaticamente.
 
 ### Jatos Pressurizados (Lei de Torricelli)
-Quando há uma abertura lateral na base de um reservatório com coluna d'água pressurizada (`p >= 6`) dando para ar livre, a água é expelida como partículas balísticas (`flyingCells`) com velocidade horizontal proporcional à raiz da profundidade (`√p`), descrevendo um **arco parabólico real** capaz de girar rodas d'água distantes.
+Quando há uma abertura lateral na base de um reservatório com coluna d'água pressurizada (`p >= 6`) dando para ar livre, e a abertura tem parede sólida logo acima ou abaixo (um furo de verdade, não a borda de uma pilha de água), a água é expelida como partículas balísticas (`flyingCells`) com velocidade horizontal proporcional à raiz da profundidade (`√p`), descrevendo um **arco parabólico real** capaz de girar rodas d'água distantes.
 
 ### Ondas, Impacto, Respingos e Espuma
-- Líquidos em queda aceleram (`gridVy`), e ao atingir uma superfície ou o fundo, convertem energia vertical em **momento horizontal (`gridVx`)**, propagando ondas que batem em paredes e refletem de volta.
+- Líquidos em queda aceleram suavemente (`gridVy`), e ao atingir uma superfície ou o fundo, convertem energia vertical em **momento horizontal (`gridVx`)**, propagando ondas que batem em paredes e refletem de volta.
 - Impactos rápidos lançam gotículas balísticas no ar (`flyingCells`) e injetam **espuma branca de aeração** (`gridLife`), que vai se dissipando suavemente na superfície da água.
 - O vento acopla com a superfície líquida gerando marolas, cristas e spray.
 
@@ -36,7 +36,7 @@ Quando há uma abertura lateral na base de um reservatório com coluna d'água p
 | **Não-Newtoniano** | Oobleck | Escorre como líquido devagar, mas **endurece instantaneamente** sob impactos rápidos ou ondas de choque. |
 | **Superfluidez** | Hélio Líquido | Viscosidade quase nula e leve efeito de escalada em paredes sólidas (*filme de Rollin*). |
 | **Tensão superficial** | Mercúrio | Coesão forte entre células vizinhas, formando gotas densas e brilhantes. |
-| **Estratificação por densidade** | Mercúrio (`13.5`) > Água (`1.0`) > Óleo (`0.82`) > Gasolina (`0.72`) | Líquidos mais densos afundam sob líquidos mais leves formando camadas nítidas. |
+| **Estratificação por densidade** | Mercúrio (`13.6`) > Água (`1.0`) > Óleo (`0.78`) > Gasolina (`0.71`) | Líquidos mais densos afundam sob líquidos mais leves formando camadas nítidas. |
 
 ### Empuxo, Convecção Térmica, Bolhas e Erosão
 - **Empuxo:** elementos marcados com `buoyant` (cortiça, pedra-pomes, gelo em blocos, espuma, madeira leve, patos) flutuam na água e surfam correntes horizontais.
@@ -62,12 +62,22 @@ Cada pixel (inclusive o ar) mantém temperatura em `Float32Array` (padrão ambie
 ## 3. Eletricidade, Lógica e Eletrólise
 
 - Materiais condutores (fio, cobre, ouro, ferro, aço, água salgada, grafite) propagam `gridCharge` em pulsos rápidos com faíscas visuais.
-- **Eletrólise:** aplicar corrente elétrica em água decompõe células adjacentes em **Hidrogênio (`H₂`)** e **Oxigênio (`O₂`)** gasosos (e água salgada acelera o processo!).
+- **Eletrólise:** onde a corrente entra na água (junto a um eletrodo energizado, uma pilha ou uma faísca), ela se decompõe em **Hidrogênio (`H₂`)** e **Oxigênio (`O₂`)** (água salgada acelera o processo). Um raio no mar eletriza a água sem transformar o mar inteiro em gás.
 - **Componentes lógicos:** `Diodo` (condução direcional), `Inversor` (porta NOT), `Placa de Pressão` (dispara carga quando algo pisa em cima), `Parede Elétrica (E-Wall)` (abre passagem quando energizada), `Antena Wi-Fi` (transmite pulso sem fio entre todas as antenas do mapa), `Roda d'Água` e `Turbina Eólica` (convertem movimento de água/vento em energia).
 
 ---
 
-## 4. Ondas de Choque Ocluídas e Explosões
+## 4. Fogo
+
+- A chama **se agarra** ao combustível por um tempo em vez de subir direto, então o fogo se espalha de verdade.
+- **Brasas precisam de ar:** enterradas (uma camada fina de cinza ainda deixa passar ar), elas se apagam e viram carvão.
+- **Poças de combustível** (óleo, querosene, óleo de cozinha, piche, napalm) queimam pela superfície e vão sendo consumidas; cobertas, apagam.
+
+---
+
+## 5. Explosões
+
+Cada explosão desenha uma **bola de fogo** que vira fumaça, lança **detritos** e líquido para cima e para fora, e deixa **fuligem** no que sobrou. Reações em cadeia grandes são distribuídas ao longo de vários ticks (no máximo 4 explosões por tick) para o jogo não travar.
 
 Explosões (TNT, C4, Nitro, Termobárica, Bomba de Fragmentação, Nuclear, Antimatéria) emitem **ondas de choque setoriais** (48 setores radiais):
 - Cada setor perde energia ao atravessar paredes espessas (concreto, aço, titânio, tungstênio), criando **sombras reais de proteção atrás de bunkers**.
@@ -75,7 +85,7 @@ Explosões (TNT, C4, Nitro, Termobárica, Bomba de Fragmentação, Nuclear, Anti
 
 ---
 
-## 5. Como o Motor Mantém 60 FPS Leves
+## 6. Como o Motor Se Mantém Leve
 
 ```mermaid
 flowchart LR
@@ -93,4 +103,4 @@ flowchart LR
 
 ---
 
-**Próxima página:** [🧪 Enciclopédia de Elementos (333) →](Enciclopedia-de-Elementos.md)
+**Próxima página:** [🧪 Enciclopédia de Elementos (366) →](Enciclopedia-de-Elementos.md)

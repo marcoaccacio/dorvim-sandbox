@@ -17,7 +17,7 @@ Você pode:
 - **Cozinhar de verdade** — misturar farinha e água para fazer massa, assar pão e pizza, fritar batata e sonho em óleo quente (cuidado ao jogar água no óleo fervente!), fermentar vinho ou estourar pipoca.
 - **Criar ecossistemas vivos** — abelhas polinizando flores, gatos caçando ratos, plantas carnívoras, recifes de coral com tubarões e águas-vivas bioluminescentes.
 - **Projetar circuitos e máquinas** — fios, diodos, inversores lógicos, placas de pressão, antenas Wi-Fi, pistões, aspersores, trituradores, portais e canhões.
-- **Descobrir todas as 45 receitas do Almanaque** conforme experimenta combinações no laboratório.
+- **Descobrir todas as 62 receitas do Almanaque** conforme experimenta combinações no laboratório.
 
 ---
 
@@ -26,20 +26,20 @@ Você pode:
 | Página | O que você encontra lá |
 | --- | --- |
 | [🎮 Controles e Ferramentas](Guia-de-Controles-e-Ferramentas.md) | Todas as 10 ferramentas, formatos de pincel, modo Substituir e Espelho, 4 modos de visão, inspetor de pixel, parâmetros de URL e tabela completa de atalhos. |
-| [🌊 Física e Hidrodinâmica](Fisica-e-Hidrodinamica.md) | Como funcionam a pressão hidrostática, tubos em U, jatos de represa, ondas, espuma, viscosidade térmica, empuxo, convecção, erosão, eletricidade, ondas de choque e o motor de chunks. |
-| [🧪 Enciclopédia de Elementos](Enciclopedia-de-Elementos.md) | Catálogo completo de todos os **333 elementos** nas **11 categorias** (nomes em PT-BR e EN, estado, densidade, pontos de fusão/ebulição e dicas). |
-| [📖 Almanaque de Reações](Almanaque-de-Reacoes.md) | Guia das **45 receitas descobríveis** + roteiros de experimentos avançados de química, culinária, metalurgia e energia nuclear. |
-| [🗺️ Mundos e Dioramas](Mundos-e-Dioramas.md) | Guia interativo dos **13 mundos prontos** (incluindo Usina Hidrelétrica, Lab de Química, Terrário Vivo e Usina Nuclear) com links diretos. |
-| [🛠️ Arquitetura e Contribuição](Arquitetura-e-Contribuicao.md) | Estrutura interna do código, como adicionar novos elementos, reações e mundos, como rodar testes locais com `gjs` e como contribuir sob GPL v3. |
+| [🌊 Física e Hidrodinâmica](Fisica-e-Hidrodinamica.md) | Como funcionam o fogo, a pressão hidrostática, tubos em U, jatos de represa, ondas, espuma, viscosidade térmica, empuxo, convecção, erosão, eletricidade, ondas de choque e o motor de chunks. |
+| [🧪 Enciclopédia de Elementos](Enciclopedia-de-Elementos.md) | Catálogo completo de todos os **366 elementos** nas **11 categorias** (nomes em PT-BR e EN, estado, densidade, pontos de fusão/ebulição e dicas). |
+| [📖 Almanaque de Reações](Almanaque-de-Reacoes.md) | Guia das **62 receitas descobríveis** + roteiros de experimentos avançados de química, culinária, metalurgia e energia nuclear. |
+| [🗺️ Mundos e Dioramas](Mundos-e-Dioramas.md) | Guia interativo dos **14 mundos prontos** (incluindo Quintal, Usina Hidrelétrica, Lab de Química, Terrário Vivo e Usina Nuclear) com links diretos. |
+| [🛠️ Arquitetura e Contribuição](Arquitetura-e-Contribuicao.md) | Estrutura interna do código, como adicionar novos elementos, reações e mundos, como rodar os testes em Node e como contribuir sob GPL v3. |
 
 ---
 
 ## Números do Projeto
 
-- **333 elementos simulados** (294 selecionáveis na paleta + 39 emergentes criados por reações, fusão e culinária)
+- **366 elementos simulados** (324 selecionáveis na paleta + 42 emergentes criados por reações, fusão e culinária)
 - **11 categorias temáticas** (Terra, Líquidos, Clima, Vida, Cozinha, Construir, Química, Energia, Explosivos, Máquinas, Especial)
-- **45 receitas registradas no Almanaque** com progresso persistente
-- **13 mundos jogáveis** prontos para testar e destruir
+- **62 receitas registradas no Almanaque** com progresso persistente
+- **14 mundos jogáveis** prontos para testar e destruir
 - **10 ferramentas interativas** + modo Substituir + modo Espelho + Desfazer/Refazer (12 níveis)
 - **4 modos de visualização** (Normal, Térmico, Noite Estrelada, Fluxo & Pressão)
 - **Bilíngue nativo** (Português do Brasil e Inglês, alternáveis a qualquer instante)

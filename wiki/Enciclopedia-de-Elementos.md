@@ -1,22 +1,22 @@
-# 🧪 Enciclopédia de Elementos (333 Elementos)
+# 🧪 Enciclopédia de Elementos (366 Elementos)
 
 [← Física e Hidrodinâmica](Fisica-e-Hidrodinamica.md) | [Início](Home.md) | [Almanaque de Reações →](Almanaque-de-Reacoes.md)
 
-O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 selecionáveis diretamente na paleta** e **39 emergentes** (criados por reações químicas, cozimento, fusão ou processos físicos — marcados com `✦` abaixo e acessíveis também pela busca `/`).
+O Dorvim Sandbox simula **366 elementos** divididos em **11 categorias**: **324 selecionáveis diretamente na paleta** e **42 emergentes** (criados por reações químicas, cozimento, fusão ou processos físicos — marcados com `✦` abaixo e acessíveis também pela busca `/`).
 
 ## Índice por Categoria
 
 - **Terra e Rochas** (`26` elementos)
-- **Líquidos e Fluidos** (`33` elementos)
+- **Líquidos e Fluidos** (`39` elementos)
 - **Clima e Gases** (`25` elementos)
-- **Vida e Ecossistemas** (`48` elementos)
-- **Cozinha e Alimentos** (`56` elementos)
+- **Vida e Ecossistemas** (`57` elementos)
+- **Cozinha e Alimentos** (`57` elementos)
 - **Construção e Metais** (`35` elementos)
-- **Química e Reagentes** (`17` elementos)
-- **Energia, Fogo e Nuclear** (`19` elementos)
-- **Explosivos e Pirotecnia** (`21` elementos)
-- **Máquinas e Eletrônica** (`33` elementos)
-- **Especial e Exótico** (`20` elementos)
+- **Química e Reagentes** (`20` elementos)
+- **Energia, Fogo e Nuclear** (`22` elementos)
+- **Explosivos e Pirotecnia** (`28` elementos)
+- **Máquinas e Eletrônica** (`36` elementos)
+- **Especial e Exótico** (`21` elementos)
 
 ---
 
@@ -55,9 +55,9 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 
 ---
 
-## Líquidos e Fluidos (33)
+## Líquidos e Fluidos (39)
 
-*Fluidos com física real de pressão hidrostática, vasos comunicantes, jatos de represa, viscosidade térmica, tensão superficial e estratificação por densidade.* *(Paleta: 25 · Emergentes: 8)*
+*Fluidos com física real de pressão hidrostática, vasos comunicantes, jatos de represa, viscosidade térmica, tensão superficial e estratificação por densidade.* *(Paleta: 30 · Emergentes: 9)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -94,6 +94,12 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Latão Líquido** `✦` | Molten Brass | Líquido | `7` | ≤ 720 °C → Latão |
 | **Plástico Líquido** `✦` | Molten Plastic | Líquido | `1.1` | ≤ 115 °C → Plástico |
 | **Gálio Líquido** `✦` | Liquid Gallium | Líquido | `6.1` | ≤ 26 °C → Gálio |
+| **Tinta Colorida** | Paint | Líquido | `1.15` | Escorre e seca colorida · a cor muda com o tempo |
+| **Tinta Seca** `✦` | Dried Paint | Sólido | `1.4` | Sua obra de arte |
+| **Ferrofluido** | Ferrofluid | Líquido | `2` | Segue ímãs |
+| **Resina** | Resin | Líquido | `1.2` | Endurece devagar e vira âmbar |
+| **Querosene** | Kerosene | Líquido | `0.8` | Boia na água e pega fogo fácil |
+| **Água Luminosa** | Glow Water | Líquido | `1` | ≥ 100 °C → Vapor · Brilha no escuro — veja no modo noite |
 
 ---
 
@@ -131,9 +137,9 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 
 ---
 
-## Vida e Ecossistemas (48)
+## Vida e Ecossistemas (57)
 
-*Plantas que crescem com água e sol, flores, árvores, insetos polinizadores, animais terrestres, vida marinha bioluminescente e microrganismos.* *(Paleta: 46 · Emergentes: 2)*
+*Plantas que crescem com água e sol, flores, árvores, insetos polinizadores, animais terrestres, vida marinha bioluminescente e microrganismos.* *(Paleta: 53 · Emergentes: 4)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -185,12 +191,21 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Bactéria** | Bacteria | Pó | `0.98` | ≥ 88 °C → empty |
 | **Vírus** | Virus | Pó | `1` | — |
 | **Antídoto** | Antidote | Líquido | `0.99` | — |
+| **Zumbi** | Zombie | Criatura | `1.05` | Contagia pessoas · teme o fogo |
+| **Coelho** | Rabbit | Criatura | `0.9` | Pula, come grama e se multiplica |
+| **Pinguim** | Penguin | Criatura | `0.95` | Adora gelo e água |
+| **Vitória-Régia** | Lily Pad | Pó | `0.2` | Boia no lago e às vezes solta uma pétala |
+| **Dente-de-Leão** | Dandelion | Sólido | `0.6` | Solta sementes ao vento |
+| **Muda de Cerejeira** | Cherry Sapling | Sólido | `1` | Plante na terra e veja florir |
+| **Flor de Cerejeira** `✦` | Blossom | Sólido | `0.4` | Pétalas cor-de-rosa |
+| **Muda de Pinheiro** | Pine Sapling | Sólido | `1` | Plante na terra |
+| **Agulhas de Pinheiro** `✦` | Pine Needles | Sólido | `0.45` | Queimam depressa |
 
 ---
 
-## Cozinha e Alimentos (56)
+## Cozinha e Alimentos (57)
 
-*Ingredientes crus e pratos emergentes: massa, pão, pizza, bolo, fritura em óleo quente, sopas, chás, café, vinho e pipoca estourando.* *(Paleta: 34 · Emergentes: 22)*
+*Ingredientes crus e pratos emergentes: massa, pão, pizza, bolo, fritura em óleo quente, sopas, chás, café, vinho e pipoca estourando.* *(Paleta: 35 · Emergentes: 22)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -250,6 +265,7 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Marshmallow** | Marshmallow | Sólido | `0.7` | ≥ 85 °C → Marshmallow Assado |
 | **Marshmallow Assado** `✦` | Toasted Mallow | Sólido | `0.72` | ≥ 215 °C → Carvão |
 | **Sorvete** | Ice Cream | Pó | `0.92` | ≥ 29 °C → Leite |
+| **Bala Explosiva** | Pop Rocks | Pó | `1.5` | Pula e estala na água |
 
 ---
 
@@ -297,9 +313,9 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 
 ---
 
-## Química e Reagentes (17)
+## Química e Reagentes (20)
 
-*Ácidos, bases, sais, metais reativos (potássio, cálcio, gálio, magnésio), reagentes ácido-base e compostos para experimentos de laboratório.* *(Paleta: 17 · Emergentes: 0)*
+*Ácidos, bases, sais, metais reativos (potássio, cálcio, gálio, magnésio), reagentes ácido-base e compostos para experimentos de laboratório.* *(Paleta: 20 · Emergentes: 0)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -320,12 +336,15 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Enxofre** | Sulfur | Pó | `1.75` | — |
 | **Fósforo Branco** | White Phosphorus | Pó | `1.82` | — |
 | **Termita** | Thermite | Pó | `3.1` | — |
+| **Fertilizante** | Fertilizer | Pó | `1.6` | Plantas crescem muito mais rápido · explode se esquentar |
+| **Pó Extintor** | Extinguisher Powder | Pó | `0.9` | Abafa o fogo |
+| **Limalha de Ferro** | Iron Filings | Pó | `3.4` | Conduz energia e segue ímãs |
 
 ---
 
-## Energia, Fogo e Nuclear (19)
+## Energia, Fogo e Nuclear (22)
 
-*Chamas coloridas, plasma, eletricidade, laser, radiação, combustível nuclear, barras de controle e fenômenos luminosos.* *(Paleta: 18 · Emergentes: 1)*
+*Chamas coloridas, plasma, eletricidade, laser, radiação, combustível nuclear, barras de controle e fenômenos luminosos.* *(Paleta: 21 · Emergentes: 1)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -348,12 +367,15 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Micro-ondas** | Microwave | Sólido | `5.5` | — |
 | **Bola de Fogo** | Fireball | Energia | `0.4` | — |
 | **Onda de Choque** | Shockwave | Energia | `0` | — |
+| **Raio Globular** | Ball Lightning | Energia | `-0.01` | Vagueia soltando faíscas |
+| **Sol em Miniatura** | Miniature Sun | Sólido | `4` | Aquece e ilumina tudo ao redor |
+| **Fogo-Fátuo** | Will-o-Wisp | Energia | `-0.01` | Luz fria que flutua à noite |
 
 ---
 
-## Explosivos e Pirotecnia (21)
+## Explosivos e Pirotecnia (28)
 
-*Explosivos com ondas de choque ocluídas (TNT, C4, termobárica, fragmentação, nuclear), fogos de artifício, granadas de luz e fumaça.* *(Paleta: 19 · Emergentes: 2)*
+*Explosivos com ondas de choque ocluídas (TNT, C4, termobárica, fragmentação, nuclear), fogos de artifício, granadas de luz e fumaça.* *(Paleta: 26 · Emergentes: 2)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -378,12 +400,19 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Plutônio** | Plutonium | Pó | `8.4` | — |
 | **Cório Nuclear** | Corium | Líquido | `6.8` | ≤ 1100 °C → Urânio |
 | **Bomba Nuclear** | Nuclear Bomb | Sólido | `5.5` | — |
+| **Dinamite** | Dynamite | Pó | `1.9` | Acende o pavio antes de explodir |
+| **Granada** | Grenade | Pó | `2.6` | Explode sozinha depois de instantes |
+| **Foguete** | Rocket | Pó | `1.6` | Sobe e explode no que encontrar |
+| **Bomba de Gelo** | Ice Bomb | Pó | `1.7` | Congela tudo em volta sem destruir |
+| **Bexiga d'Água** | Water Balloon | Pó | `1.2` | Estoura quando cai |
+| **Bomba de Sementes** | Seed Bomb | Pó | `1.6` | Cai e espalha um jardim |
+| **Bomba de Implosão** | Implosion Bomb | Pó | `3.2` | Puxa tudo para o centro e então explode |
 
 ---
 
-## Máquinas e Eletrônica (33)
+## Máquinas e Eletrônica (36)
 
-*Geradores (roda d’água, turbina eólica), lógica digital (diodo, inversor, placa de pressão, Wi-Fi), paredes elétricas, trituradores, aspersores e portais.* *(Paleta: 33 · Emergentes: 0)*
+*Geradores (roda d’água, turbina eólica), lógica digital (diodo, inversor, placa de pressão, Wi-Fi), paredes elétricas, trituradores, aspersores e portais.* *(Paleta: 36 · Emergentes: 0)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -420,12 +449,15 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Lançador** | Launcher | Sólido | `6.5` | — |
 | **Portal Azul** | Blue Portal | Sólido | `10` | — |
 | **Portal Laranja** | Orange Portal | Sólido | `10` | — |
+| **Gêiser** | Geyser | Sólido | `3.5` | Jorra água de tempos em tempos |
+| **Fenda Vulcânica** | Volcano Vent | Sólido | `3.8` | Cospe lava e cinzas |
+| **Bateria de Fogos** | Firework Battery | Sólido | `2.4` | Lança fogos sem parar |
 
 ---
 
-## Especial e Exótico (20)
+## Especial e Exótico (21)
 
-*Materiais fantásticos e extremos: antimatéria, buraco negro, gelo-nove, nanobots, areia arco-íris, bola saltitante e fontes infinitas.* *(Paleta: 20 · Emergentes: 0)*
+*Materiais fantásticos e extremos: antimatéria, buraco negro, gelo-nove, nanobots, areia arco-íris, bola saltitante e fontes infinitas.* *(Paleta: 21 · Emergentes: 0)*
 
 | Elemento (PT-BR) | Inglês (EN) | Estado | Densidade | Mudanças de Fase / Dica |
 | --- | --- | :---: | :---: | --- |
@@ -449,7 +481,8 @@ O Dorvim Sandbox simula **333 elementos** divididos em **11 categorias**: **294 
 | **Poeira Estelar** | Stardust | Gás | `-0.02` | — |
 | **Purpurina** | Glitter | Pó | `0.5` | — |
 | **Confete** | Confetti | Pó | `0.25` | — |
+| **Pó Misterioso** | Mystery Powder | Pó | `1.3` | Ao cair vira uma surpresa |
 
 ---
 
-**Próxima página:** [📖 Almanaque de Reações (45) →](Almanaque-de-Reacoes.md)
+**Próxima página:** [📖 Almanaque de Reações (62) →](Almanaque-de-Reacoes.md)

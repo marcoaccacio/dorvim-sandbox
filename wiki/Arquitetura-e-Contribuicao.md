@@ -12,15 +12,16 @@ O **Dorvim Sandbox** foi projetado para ser fácil de ler, hackear e modificar: 
 dorvim-sandbox/
 ├── index.html          # Shell da interface, canvas de simulação e FX, carregamento dos scripts
 ├── css/
-│   └── style.css       # Estilo indie tátil (sem backdrop-filter, grade estilo Sandboxels)
+│   └── style.css       # Estilo da interface (computador e celular), sem backdrop-filter
 ├── js/
 │   ├── i18n.js         # Traduções PT-BR / EN, dicas de elementos e busca normalizada
 │   ├── audio.js        # Sintetizador Web Audio procedural (respingo, fizz, pop, explosões, descoberta)
-│   ├── elements.js     # Registro dos 333 elementos, propriedades físicas, reações e 45 receitas do Almanaque
+│   ├── elements.js     # Registro dos 366 elementos, propriedades físicas, reações e 62 receitas do Almanaque
 │   ├── engine.js       # Motor de simulação, hidrodinâmica, termodinâmica, eletricidade, chunks e renderizador
-│   ├── dioramas.js     # Construtores procedurais dos 13 mundos jogáveis
+│   ├── dioramas.js     # Construtores procedurais dos 14 mundos jogáveis
 │   ├── ui.js           # Interface, barra de ferramentas, Almanaque, 7 recentes, inspetor e atalhos
 │   └── main.js         # Bootstrap instant-play, parâmetros de URL e loop adaptativo de 60 FPS
+├── tests/              # Testes automáticos em Node (sem dependências)
 ├── wiki/               # Documentação completa (Markdown pronta para o repo e GitHub Wiki)
 ├── LICENSE             # Licença GNU General Public License v3.0 (GPL-3.0)
 └── README.md           # Página inicial do projeto
@@ -69,7 +70,8 @@ flowchart TD
 3. **(Opcional) Comportamento especial em [`js/engine.js`](../js/engine.js):**
    - Basta registrar uma função em `specialFn[ID.meu_elemento] = function (x, y, i, id) { ... return true; };` para lógica customizada em `O(1)`.
 4. **(Opcional) Receita no Almanaque:**
-   - Adicione `{ a: 'meu_elemento', b: 'acid', result: 'foam' }` no array `RECIPES` em `js/elements.js`.
+   - Adicione `{ id: 'minha_receita', a: 'meu_elemento', b: 'acid', result: 'foam' }` no **fim** do array `RECIPES` em `js/elements.js`. Receitas novas criam a reação sozinhas (`a` vira o resultado e `b` é consumido).
+   - Registre elementos novos sempre no **fim** do arquivo: os saves guardam o número de cada elemento.
 
 ---
 
@@ -93,8 +95,11 @@ Em [`js/dioramas.js`](../js/dioramas.js):
   # Depois acesse http://localhost:8000
   ```
 
-### Validação rápida sem navegador (opcional, Linux com `gjs`)
-Se você tem `gjs` (GNOME SpiderMonkey) instalado, pode carregar todos os scripts em modo headless para validar traduções, reações e física sem erros de sintaxe.
+### Testes automáticos (Node 18 ou mais novo)
+```bash
+node --test tests/*.test.js
+```
+Cobrem líquidos, explosões, fogo, elementos e receitas novas, mundos, traduções, IDs antigos (para os saves continuarem abrindo) e um limite de desempenho. A interface (`ui.js`, `main.js`, `audio.js`) não é coberta: teste no navegador.
 
 ---
 

@@ -117,3 +117,21 @@ test('every element survives being painted and simulated', () => {
     }, el.key);
   }
 });
+
+test('water poured on very hot cooking oil still erupts (grease fire)', () => {
+  const eng = makeEngine();
+  const h = eng.getHeight();
+  fillRect(eng, 60, h - 7, 100, h - 1, ID.wall);
+  fillRect(eng, 61, h - 6, 99, h - 2, ID.cooking_oil);
+  for (let k = 0; k < 120 && eng.getCellTemp(80, h - 6) <= 260; k++) {
+    for (let x = 66; x <= 96; x += 6) eng.applyTool(x, h - 4, 'heat', ID.cooking_oil, 5, 'circle', x, h - 4, false, false);
+  }
+  assert.ok(eng.getCellTemp(80, h - 6) > 260, `oil only reached ${eng.getCellTemp(80, h - 6)} °C`);
+  fillRect(eng, 76, h - 7, 84, h - 7, ID.water);
+  let erupted = false;
+  for (let k = 0; k < 30 && !erupted; k++) {
+    eng.step();
+    erupted = eng.getPerfInfo().fireballs > 0;
+  }
+  assert.ok(erupted, 'no eruption');
+});

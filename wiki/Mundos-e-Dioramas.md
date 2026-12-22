@@ -1,8 +1,15 @@
-# 🗺️ Mundos e Dioramas (13 Cenários)
+# 🗺️ Mundos e Dioramas (14 Cenários)
 
 [← Almanaque de Reações](Almanaque-de-Reacoes.md) | [Início](Home.md) | [Arquitetura e Contribuição →](Arquitetura-e-Contribuicao.md)
 
-O Dorvim Sandbox inclui **13 mundos prontos** (acessíveis pelo botão **Mundos** no topo da tela ou diretamente pela URL `?world=<id>`). Todos são 100% destrutíveis, editáveis e interativos.
+O Dorvim Sandbox inclui **14 mundos prontos** (acessíveis pelo botão **Mundos** no topo da tela ou diretamente pela URL `?world=<id>`). Todos são 100% destrutíveis, editáveis e interativos.
+
+---
+
+## Quintal (`backyard`) — o mundo que abre primeiro
+- **Link direto:** [`?world=backyard`](https://marcoaccacio.github.io/dorvim-sandbox/?world=backyard)
+- **O que tem lá:** um lago com peixes e vitórias-régias, um monte de areia, uma cabana de madeira, árvore, pinheiro, um coelho e um caixote de **TNT** ligado a um pavio.
+- **Experimente:** escolha **Fogo** e encoste na ponta solta do pavio. Depois use **Desfazer** e tente outra coisa: despeje água, jogue lava na cabana ou solte uma bomba no lago.
 
 ---
 
@@ -50,7 +57,7 @@ O Dorvim Sandbox inclui **13 mundos prontos** (acessíveis pelo botão **Mundos*
 | `storm` | **Costa Tempestuosa** / *Stormy Coast* | Nuvens de tempestade com chuva forte, raios, vento intenso, ondas agitadas e estruturas costeiras com para-raios. |
 | `workshop` | **Oficina & Fogos** / *Fireworks Lab* | Laboratório elétrico e pirotécnico com circuitos, interruptores, fogos de artifício, lasers e máquinas interativas. |
 | `blast` | **Campo de Explosões** / *Blast Range* | Bancada de testes com bunkers de concreto, torres de tijolo e vidro, bacia d'água (para ver tsunamis por onda de choque) e carga de TNT com pavio pronta para detonação. |
-| `blank` | **Tela Limpa** / *Blank Canvas* | Lousa escura vazia para construir do zero — modo padrão ao abrir o jogo. |
+| `blank` | **Tela Limpa** / *Blank Canvas* | Lousa escura vazia para construir do zero (`?world=blank`). |
 
 ---
 

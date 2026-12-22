@@ -30,7 +30,7 @@ O Dorvim Sandbox abre direto na tela de jogo (sem janelas bloqueando a entrada) 
 - **Modo Substituir (`O`):** quando desligado, o pincel desenha apenas no espaço vazio (protegendo paredes e estruturas prontas). Quando **ligado**, sobrescreve os pixels existentes — ideal para esculpir furos em represas ou trocar materiais.
 - **Modo Espelho (`S`):** ativa simetria horizontal espelhada com uma linha-guia central pontilhada.
 - **Barra de 7 Recentes:** fica ao lado do controle de pincel e guarda os últimos 7 elementos usados para troca em um clique.
-- **Busca Instantânea (`/` ou `E`):** filtra os 333 elementos em tempo real tanto pelo nome em **português** quanto em **inglês** (com ou sem acento).
+- **Busca Instantânea (`/` ou `E`):** filtra os elementos em tempo real tanto pelo nome em **português** quanto em **inglês** (com ou sem acento).
 
 ---
 
@@ -55,7 +55,7 @@ Pressione as teclas numéricas ou clique no botão de visualização no topo dir
 - **Velocidade (`0.5x`, `1x`, `2x`):** desacelere para assistir a explosões e ondas em câmera lenta ou acelere para observar ecossistemas e reações longas.
 - **Gravidade Zero (`Z`):** desliga a gravidade — água vira bolhas flutuantes e detritos derivam no espaço.
 - **Modo Brilho / Ultra-Leve:** liga ou desliga a camada de *bloom* (desligar aumenta ainda mais o desempenho em notebooks antigos ou celulares).
-- **Almanaque (`D`):** mostra seu progresso nas 45 receitas descobríveis e dicas de cada combinação.
+- **Almanaque (`D`):** mostra seu progresso nas 62 receitas descobríveis e dicas de cada combinação.
 - **Salvar / Abrir (3 slots):** salva snapshots completos da grade (incluindo temperaturas e metadados) direto no navegador (`localStorage`).
 - **Foto PNG (`C`):** baixa instantaneamente uma captura limpa do canvas atual em `.png`.
 - **Som (`M`):** ativa/silencia o sintetizador procedural Web Audio.
@@ -90,10 +90,20 @@ Pressione as teclas numéricas ou clique no botão de visualização no topo dir
 
 ---
 
-## 6. Parâmetros de URL (Links Diretos)
+## 6. No Celular
+
+- Desenhe com o dedo; a paleta rola para o lado, em duas linhas.
+- A barra de cima mostra pausar, desfazer, limpar, mundos e Almanaque. O botão **⋯** abre o resto (velocidade, passo, visão, gravidade, salvar, foto, som, idioma).
+- A busca é o botão de lupa ao lado das categorias. Substituir e Espelho não aparecem em telas estreitas.
+
+---
+
+## 7. Parâmetros de URL (Links Diretos)
 
 Você pode compartilhar links que já abrem um mundo, idioma e modo de visualização específicos:
 
+- sem parâmetro — abre no **Quintal** (`backyard`)
+- `?world=blank` — abre com a tela vazia
 - `?world=hydro` — abre direto na Usina Hidrelétrica
 - `?world=hydro&view=flow` — abre a Usina Hidrelétrica já no modo **Fluxo & Pressão**
 - `?world=chemlab` — abre o Laboratório de Química

@@ -1,8 +1,8 @@
-# 📖 Almanaque de Reações (45 Receitas)
+# 📖 Almanaque de Reações (62 Receitas)
 
 [← Enciclopédia de Elementos](Enciclopedia-de-Elementos.md) | [Início](Home.md) | [Mundos e Dioramas →](Mundos-e-Dioramas.md)
 
-Sempre que você cria uma das **45 combinações oficiais** abaixo dentro da simulação, o jogo toca um sinal sonoro de descoberta, exibe um alerta `✦ Descoberto: ...` e registra a receita permanentemente no seu **Almanaque (`D`)**.
+Sempre que você cria uma das **62 combinações oficiais** abaixo dentro da simulação, o jogo toca um sinal sonoro de descoberta, exibe um alerta `✦ Descoberto: ...` e registra a receita permanentemente no seu **Almanaque (`D`)**.
 
 ---
 
@@ -79,9 +79,36 @@ Sempre que você cria uma das **45 combinações oficiais** abaixo dentro da sim
 
 ---
 
+## 5. Receitas Novas
+
+Basta encostar os dois ingredientes.
+
+| # | Ingredientes | Resultado | Dica rápida |
+| :---: | --- | --- | --- |
+| 46 | **Nitroglicerina** + **Serragem** | **Dinamite** | Tem pavio: dá tempo de se afastar. |
+| 47 | **Salitre** + **Cinza** | **Fertilizante** | Plantas crescem muito mais rápido; explode se esquentar. |
+| 48 | **Ferrugem** + **Carvão** | **Limalha de Ferro** | Conduz energia e segue ímãs. |
+| 49 | **Limalha de Ferro** + **Óleo** | **Ferrofluido** | Líquido que segue ímãs. |
+| 50 | **Água** + **Vagalume** | **Água Luminosa** | Brilha no escuro (visão Noite, `3`). |
+| 51 | **Bala** + **Refrigerante** | **Bala Explosiva** | Pula e estala na água. |
+| 52 | **Bomba** + **Nitrogênio Líq.** | **Bomba de Gelo** | Congela tudo em volta sem destruir. |
+| 53 | **Balão** + **Água** | **Bexiga d'Água** | Estoura quando cai. |
+| 54 | **Pólvora** + **Semente** | **Bomba de Sementes** | Cai e espalha um jardim. |
+| 55 | **Óleo** + **Areia Arco-Íris** | **Tinta Colorida** | Escorre e seca colorida. |
+| 56 | **Seiva** + **Álcool** | **Resina** | Endurece devagar e vira âmbar. |
+| 57 | **Bicarbonato** + **Sal** | **Pó Extintor** | Abafa o fogo, inclusive poças de óleo em chamas. |
+| 58 | **Hidrogênio** + **Plasma** | **Sol em Miniatura** | Aquece e ilumina tudo ao redor. |
+| 59 | **Plasma** + **Raio** | **Raio Globular** | Vagueia soltando faíscas. |
+| 60 | **Bonequinho** + **Vírus** | **Zumbi** | Contagia pessoas e teme o fogo. |
+| 61 | **Alga** + **Flor** | **Vitória-Régia** | Boia no lago. |
+| 62 | **Vagalume** + **Névoa Densa** | **Fogo-Fátuo** | Luz fria que flutua à noite. |
+
+---
+
 ## Experimentos Extras (Fora do Almanaque)
 
-- **Incêndio de Gordura (*Grease Fire*):** aqueça **Óleo de Cozinha** acima de `170 °C` e pingue **Água** em cima — a água vaporiza instantaneamente explodindo em bolas de fogo!
+- **Poça em chamas:** **óleo**, **querosene**, **óleo de cozinha**, **piche** e **napalm** pegam fogo por cima e queimam devagar. Jogue **Pó Extintor** para apagar.
+- **Incêndio de Gordura (*Grease Fire*):** aqueça **Óleo de Cozinha** acima de `240 °C` e pingue **Água** em cima — a água vaporiza instantaneamente explodindo em bolas de fogo!
 - **Congelamento em Cadeia (*Ice-Nine*):** jogue um único grão de **Gelo-Nove** em um oceano inteiro e assista à cristalização em cascata (só derrete acima de ~46 °C).
 - **Explosão de Poeira:** solte **Serragem** no ar sobre uma faísca ou chama para ver combustão em nuvem.
 - **Lâmpada Incandescente Caseira:** envolva um fio de **Tungstênio** em vidro e aplique energia — ele brilha em branco intenso sem derreter facilmente!
@@ -89,4 +116,4 @@ Sempre que você cria uma das **45 combinações oficiais** abaixo dentro da sim
 
 ---
 
-**Próxima página:** [🗺️ Mundos e Dioramas (13) →](Mundos-e-Dioramas.md)
+**Próxima página:** [🗺️ Mundos e Dioramas (14) →](Mundos-e-Dioramas.md)
