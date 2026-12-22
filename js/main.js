@@ -27,6 +27,7 @@
   engine.resize(stage.clientWidth, stage.clientHeight, false);
 
   const ui = UIMod.createUI(engine);
+  window.dorvim = { engine, ui }; // handy for the browser console and tests
 
   if (qWorld && window.DorvimDioramas) {
     window.DorvimDioramas.load(engine, qWorld);

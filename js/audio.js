@@ -231,37 +231,50 @@ window.DorvimAudio = (function () {
     src.start(t, Math.random() * 0.6, 0.05);
   }
 
+  // Layered boom: sharp crack, low thump, rolling noise and a tail of debris.
   function playExplosion(strength) {
     const c = ensureContext();
-    if (!c || !canPlay('boom', 70)) return;
+    if (!c || !canPlay('boom', 90)) return;
     const t = c.currentTime;
-    const s = Math.min(1.4, Math.max(0.4, strength || 1));
+    const s = Math.min(1.5, Math.max(0.4, strength || 1));
+
+    const noise = (at, dur, type, from, to, level) => {
+      const src = c.createBufferSource();
+      src.buffer = noiseBuf;
+      src.loop = true;
+      const filter = c.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.setValueAtTime(from, at);
+      filter.frequency.exponentialRampToValueAtTime(to, at + dur);
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(level, at);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(masterGain);
+      src.start(at, Math.random() * 0.3);
+      src.stop(at + dur + 0.02);
+    };
+
+    noise(t, 0.05, 'highpass', 1800, 900, 0.14 * s);          // crack
+    noise(t, 0.55 * s, 'lowpass', 950, 70, 0.24 * s);         // body
+    noise(t + 0.09, 0.95 * s, 'lowpass', 260, 45, 0.13 * s);  // rumble
+    const crumbs = 2 + Math.round(s * 4);
+    for (let k = 0; k < crumbs; k++) {
+      noise(t + 0.14 + Math.random() * 0.5 * s, 0.035, 'bandpass', 900 + Math.random() * 1800, 600, 0.05);
+    }
 
     const osc = c.createOscillator();
-    const oscGain = c.createGain();
+    const gain = c.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(115 * (1.15 - s * 0.2), t);
-    osc.frequency.exponentialRampToValueAtTime(30, t + 0.28 * s);
-    oscGain.gain.setValueAtTime(0.26 * s, t);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.34 * s);
-    osc.connect(oscGain);
-    oscGain.connect(masterGain);
+    osc.frequency.setValueAtTime(105 - s * 20, t);
+    osc.frequency.exponentialRampToValueAtTime(28, t + 0.4 * s);
+    gain.gain.setValueAtTime(0.3 * s, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5 * s);
+    osc.connect(gain);
+    gain.connect(masterGain);
     osc.start(t);
-    osc.stop(t + 0.36 * s);
-
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const filter = c.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(840, t);
-    filter.frequency.exponentialRampToValueAtTime(140, t + 0.32 * s);
-    const nGain = c.createGain();
-    nGain.gain.setValueAtTime(0.19 * s, t);
-    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.35 * s);
-    src.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(masterGain);
-    src.start(t, Math.random() * 0.4, 0.38 * s);
+    osc.stop(t + 0.52 * s);
   }
 
   function playPop(high) {

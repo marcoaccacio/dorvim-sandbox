@@ -169,6 +169,82 @@ window.DorvimEngine = (function () {
     }
   }
 
+  // Renderer tables: flat palettes, draw family and static stone grain.
+  const DRAW_PLAIN = 0, DRAW_WATER = 1, DRAW_LIQUID = 2, DRAW_FIRE = 3, DRAW_GAS = 4, DRAW_SPECIAL = 5, DRAW_SPARKLE = 6;
+  const SPECIAL_KEYS = ['copper', 'iron', 'e_wall', 'tungsten', 'fuel_rod', 'steam_turbine', 'water_wheel',
+    'wind_turbine', 'lamp', 'led', 'solar_panel', 'firefly', 'aurora', 'cloner', 'pipe'];
+  const SPARKLE_KEYS = ['glitter', 'gold', 'silver', 'mercury', 'diamond'];
+  const FIRE_KEYS = ['fire', 'blue_fire', 'purple_fire', 'cold_fire'];
+  const SMOOTH_KEYS = ['rock', 'basalt', 'granite', 'limestone', 'marble', 'sandstone', 'coal', 'concrete',
+    'permafrost', 'obsidian', 'wall', 'dirt', 'clay', 'brick', 'cement'];
+  const elDrawKind = new Uint8Array(N_ELEMS);
+  const elSmoothTex = new Uint8Array(N_ELEMS);
+  const palR = new Uint8Array(N_ELEMS * 8);
+  const palG = new Uint8Array(N_ELEMS * 8);
+  const palB = new Uint8Array(N_ELEMS * 8);
+  const cssCache = new Array(N_ELEMS * 8);
+
+  for (let i = 0; i < N_ELEMS; i++) {
+    const el = LIST[i];
+    if (elIsWaterLike[i]) elDrawKind[i] = DRAW_WATER;
+    else if (FIRE_KEYS.includes(el.key)) elDrawKind[i] = DRAW_FIRE;
+    else if (SPECIAL_KEYS.includes(el.key)) elDrawKind[i] = DRAW_SPECIAL;
+    else if (SPARKLE_KEYS.includes(el.key) || el.key === 'molten_gallium') elDrawKind[i] = DRAW_SPARKLE;
+    else if (el.state === STATE.LIQUID) elDrawKind[i] = DRAW_LIQUID;
+    else if (el.state === STATE.GAS) elDrawKind[i] = DRAW_GAS;
+    elSmoothTex[i] = SMOOTH_KEYS.includes(el.key) && el.state === STATE.SOLID ? 1 : 0;
+    // Stone keeps its palette but with half the contrast, so it reads as rock.
+    const soften = elSmoothTex[i] && el.palette ? 0.72 : 0;
+    const mean = [0, 1, 2].map(k => el.palette
+      ? el.palette.reduce((sum, c) => sum + c[k], 0) / el.palette.length
+      : el.color[k]);
+    for (let p = 0; p < 8; p++) {
+      const c = el.palette ? el.palette[p % el.palette.length] : el.color;
+      palR[i * 8 + p] = c[0] + (mean[0] - c[0]) * soften;
+      palG[i * 8 + p] = c[1] + (mean[1] - c[1]) * soften;
+      palB[i * 8 + p] = c[2] + (mean[2] - c[2]) * soften;
+    }
+  }
+
+  function cssColor(k) {
+    return cssCache[k] || (cssCache[k] = `rgb(${palR[k]},${palG[k]},${palB[k]})`);
+  }
+
+  // Smooth two-octave value noise (64x64, wraps) so rock reads as stone, not static.
+  const grain = new Int8Array(64 * 64);
+  const patch = new Uint8Array(64 * 64); // palette patches for stone
+  (function buildGrain() {
+    let seed = 1234567;
+    const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const lattice = (n) => Array.from({ length: n * n }, () => next() * 2 - 1);
+    const coarse = lattice(8), fine = lattice(16);
+    const sample = (grid, n, x, y) => {
+      const step = 64 / n;
+      const gx = Math.floor(x / step), gy = Math.floor(y / step);
+      const fx = x / step - gx, fy = y / step - gy;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const at = (i, j) => grid[((j % n) * n) + (i % n)];
+      const top = at(gx, gy) + (at(gx + 1, gy) - at(gx, gy)) * sx;
+      const bot = at(gx, gy + 1) + (at(gx + 1, gy + 1) - at(gx, gy + 1)) * sx;
+      return top + (bot - top) * sy;
+    };
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const big = sample(coarse, 8, x, y), small = sample(fine, 16, x, y);
+        const strata = ((y + Math.round(big * 5)) % 13 === 0) ? -7 : 0;
+        grain[y * 64 + x] = Math.round(big * 8 + small * 7 + (next() - 0.5) * 8 + strata);
+        patch[y * 64 + x] = next() < 0.72 ? 0 : Math.min(3, Math.max(0, Math.floor((small + 1) * 2)));
+      }
+    }
+  })();
+
+  // Heat sources and cryogens hold their own temperature.
+  const elKeepsTemp = new Uint8Array(N_ELEMS);
+  for (const key of ['lava', 'heater', 'cooler', 'fire', 'blue_fire', 'purple_fire', 'cold_fire',
+    'liquid_nitrogen', 'liquid_oxygen', 'liquid_helium', 'torch', 'dry_ice', 'corium']) {
+    elKeepsTemp[ID[key]] = 1;
+  }
+
   // Fast Xorshift32 PRNG
   let rngState = (Date.now() ^ 0x5f3759df) >>> 0 || 0x12345678;
   function rand() {
@@ -196,6 +272,11 @@ window.DorvimEngine = (function () {
       ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0
       : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
   }
+
+  const FLOW_CHARGE = packRGBA(255, 224, 96, 255);
+  const FLOW_FAST = packRGBA(244, 252, 255, 255);
+  const FLOW_SOLID = packRGBA(44, 50, 62, 255);
+  const FLOW_OTHER = packRGBA(92, 108, 128, 255);
 
   // Precomputed 512-entry Thermal View LUT (-270°C to +1800°C)
   const THERMAL_MIN = -270;
@@ -272,6 +353,36 @@ window.DorvimEngine = (function () {
     const glowMidCtx = glowMid ? glowMid.getContext('2d') : null;
     let glowImg = null;
     let glow32 = null;
+    let glowW = 1;
+    let glowChunks = 0;
+    let glowDirty = false;
+    let fxDirty = true;
+    let renderFrame = 0;
+    let lastChunksDrawn = 0;
+    const fireballs = [];
+    const puffs = [];
+    // Blasts beyond this many per tick wait their turn, so chains ripple out.
+    const MAX_BLASTS_PER_TICK = 4;
+    let blastsThisTick = 0;
+    let lastFlashTick = -99;
+    const fireSprite = makeSprite([[0, 'rgba(255,250,216,1)'], [0.28, 'rgba(255,212,84,0.98)'],
+      [0.56, 'rgba(255,118,28,0.9)'], [0.8, 'rgba(196,48,18,0.55)'], [1, 'rgba(120,26,16,0)']]);
+    const nukeSprite = makeSprite([[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(236,255,214,0.92)'],
+      [0.6, 'rgba(255,190,90,0.6)'], [1, 'rgba(150,70,40,0)']]);
+    const smokeSprite = makeSprite([[0, 'rgba(116,102,100,0.95)'], [0.55, 'rgba(92,82,86,0.7)'], [1, 'rgba(70,64,72,0)']]);
+
+    function makeSprite(stops) {
+      if (typeof document === 'undefined') return null;
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext('2d');
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      for (const [at, color] of stops) grad.addColorStop(at, color);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+      return c;
+    }
 
     let cellSize = BASE_CELL_SIZE;
     let w = 160;
@@ -287,7 +398,8 @@ window.DorvimEngine = (function () {
     let chunkWeather = new Uint8Array(cTotal);
     let chunkEco = new Uint8Array(cTotal);
     let chunkVisDirty = new Uint8Array(cTotal);
-    let chunkAnim = new Uint8Array(cTotal); // Chunks containing animated visuals (water shimmer, fire, glow, turbines)
+    let chunkAnim = new Uint8Array(cTotal); // 0 still, 1 slow shimmer (every 4th frame), 2 animates every frame
+    let chunkGlow = new Uint8Array(cTotal);
     let fullRenderDirty = true;
     let lastAwakeChunks = 0;
     let siphonBudget = 16;
@@ -321,10 +433,10 @@ window.DorvimEngine = (function () {
     let windVyTmp = new Float32Array(windW * windH);
     let hasWind = false;
 
-    // Precomputed atmospheric background rows
-    let bgPackedNormal = new Uint32Array(h);
-    let bgPackedNight = new Uint32Array(h);
-    let bgPackedFlow = new Uint32Array(h);
+    // Precomputed atmospheric backgrounds
+    let bgDay32 = new Uint32Array(size);
+    let bgNight32 = new Uint32Array(size);
+    let bgFlow32 = new Uint32Array(size);
     let bgNormR = new Uint8Array(h);
     let bgNormG = new Uint8Array(h);
     let bgNormB = new Uint8Array(h);
@@ -420,34 +532,35 @@ window.DorvimEngine = (function () {
     }
 
     function buildSkyGradients() {
-      bgPackedNormal = new Uint32Array(h);
-      bgPackedNight = new Uint32Array(h);
-      bgPackedFlow = new Uint32Array(h);
+      bgDay32 = new Uint32Array(size);
+      bgNight32 = new Uint32Array(size);
+      bgFlow32 = new Uint32Array(size);
       bgNormR = new Uint8Array(h);
       bgNormG = new Uint8Array(h);
       bgNormB = new Uint8Array(h);
       bgNightR = new Uint8Array(h);
       bgNightG = new Uint8Array(h);
       bgNightB = new Uint8Array(h);
+      const flow = packRGBA(11, 14, 20, 255);
 
       for (let y = 0; y < h; y++) {
         const u = y / Math.max(1, h - 1);
-        // Clean honest warm obsidian studio canvas (matches handcrafted indie look!)
-        const nr = (16 + u * 7) | 0;
-        const ng = (15 + u * 7) | 0;
-        const nb = (19 + u * 8) | 0;
+        // Dusk studio sky: deep indigo at the top, warm plum near the floor.
+        const nr = 17 + u * u * 26, ng = 19 + u * 11, nb = 36 + u * 9;
         bgNormR[y] = nr; bgNormG[y] = ng; bgNormB[y] = nb;
-        bgPackedNormal[y] = packRGBA(nr, ng, nb, 255);
-
-        // Starry Night deep midnight sky
-        const dr = (7 + u * 6) | 0;
-        const dg = (9 + u * 8) | 0;
-        const db = (18 + u * 13) | 0;
+        // Starry night
+        const dr = 5 + u * 8, dg = 8 + u * 10, db = 20 + u * 18;
         bgNightR[y] = dr; bgNightG[y] = dg; bgNightB[y] = db;
-        bgPackedNight[y] = packRGBA(dr, dg, db, 255);
 
-        // Flow & Pressure technical dark blueprint background
-        bgPackedFlow[y] = packRGBA(11, 14, 20, 255);
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          const ex = (x / Math.max(1, w - 1)) * 2 - 1;
+          const shade = 1.08 - ex * ex * 0.26;
+          const dither = ((x * 7 + y * 13) & 3) * 0.3 - 0.45;
+          bgDay32[i] = packRGBA(nr * shade + dither, ng * shade + dither, nb * shade + dither, 255);
+          bgNight32[i] = packRGBA(dr * shade + dither, dg * shade + dither, db * shade + dither, 255);
+          bgFlow32[i] = flow;
+        }
       }
     }
 
@@ -484,6 +597,8 @@ window.DorvimEngine = (function () {
       chunkEco = new Uint8Array(cTotal);
       chunkVisDirty = new Uint8Array(cTotal);
       chunkAnim = new Uint8Array(cTotal);
+      chunkGlow = new Uint8Array(cTotal);
+      glowChunks = 0;
       fullRenderDirty = true;
 
       gridId = new Uint16Array(size);
@@ -547,12 +662,13 @@ window.DorvimEngine = (function () {
       fxCanvas.height = sh;
 
       if (glowTiny && glowMid) {
-        const tw = Math.max(24, Math.ceil(w / 6));
-        const th = Math.max(16, Math.ceil(h / 6));
+        const tw = Math.ceil(w / 4);
+        const th = Math.ceil(h / 4);
+        glowW = tw;
         glowTiny.width = tw;
         glowTiny.height = th;
-        glowMid.width = tw * 2;
-        glowMid.height = th * 2;
+        glowMid.width = Math.ceil(tw / 2);
+        glowMid.height = Math.ceil(th / 2);
         glowImg = glowTinyCtx.createImageData(tw, th);
         glow32 = new Uint32Array(glowImg.data.buffer);
       }
@@ -593,6 +709,8 @@ window.DorvimEngine = (function () {
       shockwaves.length = 0;
       flyingCells.length = 0;
       pendingBlasts.length = 0;
+      fireballs.length = 0;
+      puffs.length = 0;
       grabHeld.length = 0;
       grabActive = false;
       shakeMag = 0;
@@ -972,7 +1090,7 @@ window.DorvimEngine = (function () {
           // Preserve kinetic momentum upon landing for continuous liquid splashes!
           if (elState[fc.id] === STATE.LIQUID) {
             gridVx[pi] = Math.max(-7, Math.min(7, Math.round(fc.vx * 1.4)));
-            gridVy[pi] = Math.max(0, Math.min(6, Math.round(fc.vy)));
+            gridVy[pi] = Math.max(0, Math.min(4, Math.round(fc.vy)));
             if (elIsWaterLike[fc.id]) gridLife[pi] = Math.min(20, Math.max(gridLife[pi], 10));
           }
           return true;
@@ -1002,7 +1120,7 @@ window.DorvimEngine = (function () {
         const fc = flyingCells[i];
         fc.age++;
 
-        if (!zeroG) fc.vy += 0.16;
+        if (!zeroG) fc.vy += 0.13;
         if (hasWind) {
           const wf = Math.max(0.18, elWind[fc.id]);
           fc.vx += getWindX(fc.x | 0, fc.y | 0) * wf * 0.04;
@@ -1119,7 +1237,8 @@ window.DorvimEngine = (function () {
       fxParticles.push({
         x: gx * cellSize,
         y: gy * cellSize,
-        vx, vy, r, g, b,
+        vx, vy,
+        color: `rgb(${r | 0},${g | 0},${b | 0})`,
         life, maxLife: life,
         size: sizePx || 3
       });
@@ -1132,7 +1251,7 @@ window.DorvimEngine = (function () {
         y: gy * cellSize,
         radius: 4,
         maxRadius: maxRadius * cellSize,
-        r, g, b,
+        color: `rgb(${r | 0},${g | 0},${b | 0})`,
         life: 16,
         maxLife: 16
       });
@@ -1158,14 +1277,15 @@ window.DorvimEngine = (function () {
     }
 
     function stepShockwaves() {
-      for (let i = pendingBlasts.length - 1; i >= 0; i--) {
-        const pb = pendingBlasts[i];
-        pb.delay--;
-        if (pb.delay <= 0) {
-          explode(pb.cx, pb.cy, pb.radius, pb.opts);
-          pendingBlasts[i] = pendingBlasts[pendingBlasts.length - 1];
-          pendingBlasts.pop();
+      if (pendingBlasts.length > 0) {
+        const due = [];
+        for (let i = 0; i < pendingBlasts.length; i++) {
+          if (--pendingBlasts[i].delay <= 0) {
+            due.push(pendingBlasts[i]);
+            pendingBlasts.splice(i--, 1);
+          }
         }
+        for (const pb of due) explode(pb.cx, pb.cy, pb.radius, pb.opts);
       }
 
       if (shockwaves.length === 0) return;
@@ -1319,9 +1439,34 @@ window.DorvimEngine = (function () {
       }
     }
 
+    function queueBlast(cx, cy, radius, opts) {
+      for (let i = 0; i < pendingBlasts.length; i++) {
+        const pb = pendingBlasts[i];
+        if (Math.abs(pb.cx - cx) <= 5 && Math.abs(pb.cy - cy) <= 5) return;
+      }
+      if (pendingBlasts.length < 48) pendingBlasts.push({ cx, cy, radius, opts, delay: 1 });
+    }
+
+    // Soot darkens whatever survives near a blast.
+    function scorch(idx, x, y, amount) {
+      const id = gridId[idx];
+      const st = elState[id];
+      if (st !== STATE.SOLID && st !== STATE.POWDER) return;
+      const soot = -((34 + Math.min(1, amount) * 34) | 0);
+      if (gridVar[idx] > soot) {
+        gridVar[idx] = soot;
+        wake(x, y);
+      }
+    }
+
     function explode(cx, cy, radius, opts) {
       opts = opts || {};
-      const r2 = radius * radius;
+      if (blastsThisTick >= MAX_BLASTS_PER_TICK) {
+        queueBlast(cx, cy, radius, opts);
+        return;
+      }
+      blastsThisTick++;
+
       const heat = opts.heat || (800 + radius * 45);
       const ringColor = opts.color || [255, 182, 92];
       const spawnLava = !!opts.lava;
@@ -1329,12 +1474,12 @@ window.DorvimEngine = (function () {
       const pureShock = !!opts.pureShock;
       const fireId = opts.fireId || (nuclear ? ID.plasma : ID.fire);
 
-      shakeMag = Math.min(18, shakeMag + radius * 0.48);
-      if (radius >= 16 || opts.flash) {
-        flashAlpha = Math.min(0.75, opts.flash || (radius * 0.018));
-        flashColor = nuclear ? '220,255,216' : `${ringColor[0]},${ringColor[1]},${ringColor[2]}`;
+      shakeMag = Math.min(16, shakeMag + radius * 0.4);
+      if ((radius >= 9 || opts.flash) && tickCount - lastFlashTick > 8) {
+        lastFlashTick = tickCount;
+        flashAlpha = Math.min(0.6, opts.flash || (radius * 0.011));
+        flashColor = nuclear ? '232,255,222' : '255,232,190';
       }
-      spawnRing(cx, cy, radius * 1.4, ringColor[0], ringColor[1], ringColor[2]);
       Audio.playExplosion(radius / 11);
 
       spawnShockwave(cx, cy, radius, {
@@ -1346,24 +1491,35 @@ window.DorvimEngine = (function () {
       });
 
       if (!pureShock) {
-        for (let dy = -radius; dy <= radius; dy++) {
+        addFireball(cx, cy, radius, nuclear);
+        const reach = Math.ceil(radius * 1.6);
+        const reach2 = reach * reach;
+        for (let dy = -reach; dy <= reach; dy++) {
           const y = cy + dy;
           if (y < 0 || y >= h) continue;
-          for (let dx = -radius; dx <= radius; dx++) {
+          for (let dx = -reach; dx <= reach; dx++) {
             const x = cx + dx;
             if (x < 0 || x >= w) continue;
             const d2 = dx * dx + dy * dy;
-            if (d2 > r2) continue;
-            const distRatio = Math.sqrt(d2) / Math.max(1, radius);
+            if (d2 > reach2) continue;
             const idx = y * w + x;
             const cid = gridId[idx];
+            const dist = Math.sqrt(d2);
+            const d = dist / Math.max(1, radius);
 
-            if (cid !== 0 && elBlastResist[cid] >= 1.0) continue;
+            if (d > 1) {
+              if (cid !== 0) scorch(idx, x, y, (1.6 - d) / 0.6);
+              continue;
+            }
+            if (cid !== 0 && elBlastResist[cid] >= 1.0) {
+              scorch(idx, x, y, 1.2 - d);
+              continue;
+            }
 
             if (
               (cid === ID.tnt || cid === ID.bomb || cid === ID.c4 || cid === ID.nitro ||
                cid === ID.thermobaric || cid === ID.nuke || cid === ID.cluster_bomb) &&
-              distRatio > 0.24 && rand() < 0.72
+              d > 0.24 && rand() < 0.72
             ) {
               gridTemp[idx] = 700;
               gridCharge[idx] = 4;
@@ -1371,22 +1527,49 @@ window.DorvimEngine = (function () {
               continue;
             }
 
-            const breakChance = (1 - distRatio * 0.7) * (1 - elBlastResist[cid] * 0.92);
-            if (cid === 0 || rand() < breakChance) {
-              if (distRatio < 0.48 && rand() < 0.58) {
+            if (cid === 0) {
+              if (d < 0.45 && rand() < 0.5) {
                 setCell(x, y, spawnLava && rand() < 0.45 ? ID.lava : fireId);
                 gridTemp[idx] = heat;
-              } else if (nuclear && rand() < 0.14) {
+              } else if (nuclear && rand() < 0.1) {
                 setCell(x, y, ID.radiation, randInt(8));
-              } else if (rand() < 0.34) {
-                setCell(x, y, rand() < 0.45 ? ID.ember : ID.smoke);
+              } else if (rand() < 0.07) {
+                setCell(x, y, rand() < 0.3 ? ID.ember : ID.smoke);
                 gridTemp[idx] = heat * 0.55;
-              } else {
-                clearCell(x, y);
               }
-            } else {
-              gridTemp[idx] = Math.min(2400, gridTemp[idx] + heat * (1 - distRatio) * 0.5);
+              continue;
+            }
+
+            const resist = elBlastResist[cid];
+            const breakChance = d < 0.5 ? 1 - resist * resist : (1 - (d - 0.5) * 1.3) * (1 - resist * 0.92);
+            if (rand() >= breakChance) {
+              gridTemp[idx] = Math.min(2400, gridTemp[idx] + heat * (1 - d) * 0.5);
+              scorch(idx, x, y, 1 - d);
               wake(x, y);
+              continue;
+            }
+
+            const st = elState[cid];
+            const loose = st === STATE.POWDER || st === STATE.LIQUID || st === STATE.SOLID;
+            if (loose && d > 0.3 && flyingCells.length < 520 && rand() < 0.4) {
+              // Ejecta: rubble and spray thrown out and up from the crater.
+              const spd = 1.1 + (1 - d) * 3.2 + rand() * 1.2;
+              const away = Math.max(1, dist);
+              const debris = st === STATE.SOLID ? (elShatterId[cid] || cid) : cid;
+              const temp = Math.min(2400, gridTemp[idx] + (st === STATE.LIQUID ? 0 : heat * 0.12));
+              spawnFlyingCell(x, y, (dx / away) * spd + (rand() - 0.5) * 0.8,
+                (dy / away) * spd - 1.3 - rand(), debris, temp, gridPal[idx], gridVar[idx], 0, 0);
+              clearCell(x, y);
+            } else if (d < 0.48 && rand() < 0.58) {
+              setCell(x, y, spawnLava && rand() < 0.45 ? ID.lava : fireId);
+              gridTemp[idx] = heat;
+            } else if (nuclear && rand() < 0.14) {
+              setCell(x, y, ID.radiation, randInt(8));
+            } else if (rand() < 0.16) {
+              setCell(x, y, rand() < 0.4 ? ID.ember : ID.smoke);
+              gridTemp[idx] = heat * 0.55;
+            } else {
+              clearCell(x, y);
             }
           }
         }
@@ -1414,6 +1597,47 @@ window.DorvimEngine = (function () {
             setCell(ax, ay, rand() < 0.45 ? ID.ash_cloud : ID.radiation);
           }
         }
+      }
+    }
+
+    // Fireball and smoke are drawn light effects, not cells: cheap and smooth.
+    function addFireball(cx, cy, radius, nuclear) {
+      if (fireballs.length >= 24) fireballs.shift();
+      // A few offset lobes give the fireball a ragged, boiling outline.
+      const lobes = [{ x: 0, y: 0, s: 1 }];
+      for (let k = 0; k < 4; k++) {
+        const ang = rand() * Math.PI * 2;
+        lobes.push({ x: Math.cos(ang) * 0.55, y: Math.sin(ang) * 0.42 - 0.12, s: 0.5 + rand() * 0.3 });
+      }
+      fireballs.push({ x: cx, y: cy, r: radius, age: 0, life: (24 + radius * 1.1) | 0, nuclear, lobes });
+      const n = Math.min(12, 3 + ((radius * 0.35) | 0));
+      for (let k = 0; k < n && puffs.length < 90; k++) {
+        const ang = rand() * Math.PI * 2;
+        const off = Math.sqrt(rand()) * radius * 0.6;
+        puffs.push({
+          x: cx + Math.cos(ang) * off,
+          y: cy + Math.sin(ang) * off * 0.6,
+          vx: (rand() - 0.5) * 0.24,
+          vy: -0.16 - rand() * 0.32,
+          r: radius * (0.28 + rand() * 0.34),
+          age: -((6 + rand() * 14) | 0),
+          life: 70 + ((rand() * 70) | 0)
+        });
+      }
+    }
+
+    function stepBlastFx() {
+      for (let i = fireballs.length - 1; i >= 0; i--) {
+        if (++fireballs[i].age >= fireballs[i].life) fireballs.splice(i, 1);
+      }
+      for (let i = puffs.length - 1; i >= 0; i--) {
+        const p = puffs[i];
+        if (++p.age >= p.life) { puffs.splice(i, 1); continue; }
+        if (p.age <= 0) continue;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy *= 0.992;
+        p.r *= 1.011;
       }
     }
 
@@ -2188,7 +2412,7 @@ window.DorvimEngine = (function () {
         }
       }
 
-      // 4. Gravity Falling with Real Acceleration & Impact Splash!
+      // 4. Gravity: a gentle build-up to at most 2 cells per tick (thick liquids 1).
       if (y < h - 1) {
         const below = i + w;
         const bId = gridId[below];
@@ -2196,14 +2420,10 @@ window.DorvimEngine = (function () {
           let vy = gridVy[i];
           if (vy < 5) vy++;
           gridVy[i] = vy;
-          const maxFall = visc > 0.65 ? 1 : (1 + (vy >> 1));
           let ty = y + 1;
-          for (let s = 2; s <= maxFall && y + s < h; s++) {
-            if (gridId[(y + s) * w + x] === 0) ty = y + s;
-            else break;
-          }
-          // Fast waterfalls aerate into white foam!
-          if (elIsWaterLike[id] && vy >= 3) gridLife[i] = 14;
+          if (vy >= 5 && visc <= 0.2 && y + 2 < h && gridId[(y + 2) * w + x] === 0) ty = y + 2;
+          // Long falls aerate into white foam.
+          if (elIsWaterLike[id] && vy >= 5) gridLife[i] = 14;
           moveCell(i, ty * w + x, x, y, x, ty);
           return;
         }
@@ -2229,14 +2449,14 @@ window.DorvimEngine = (function () {
               if (elIsWaterLike[bId]) gridLife[below] = 18;
             }
           }
-          // Airborne splash droplets on high-speed impact!
-          if (impactVy >= 3 && visc < 0.4 && y > 1 && aboveId === 0 && rand() < 0.28) {
+          // A few airborne droplets after a long fall.
+          if (impactVy >= 5 && visc < 0.4 && y > 1 && aboveId === 0 && rand() < 0.08) {
             const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
             clearCell(x, y);
             spawnFlyingCell(
               x, y - 1,
-              splashDir * (0.8 + rand() * 1.6),
-              -1.1 - rand() * (impactVy * 0.45),
+              splashDir * (0.5 + rand() * 1.1),
+              -0.8 - rand() * (impactVy * 0.22),
               id, tmp, pal, v, 18, 0
             );
             if (Audio.playSplash) Audio.playSplash();
@@ -2334,13 +2554,15 @@ window.DorvimEngine = (function () {
 
         // Torricelli's Law Pressurized Horizontal Dam Jet into open air!
         // Requires pressurized liquid behind pushing out into genuine open air (prevents same-tick domino chains!)
-        if (p >= 6) {
+        const inOpening = (y > 0 && elState[aboveId] === STATE.SOLID) ||
+          (y < h - 1 && elState[belowId0] === STATE.SOLID);
+        if (p >= 6 && inOpening) {
           if (x < w - 3 && x > 0 && elState[leftId] === STATE.LIQUID &&
               rightId === 0 && gridUpdated[i + 1] !== stepStamp &&
               gridId[i + 2] === 0 && gridId[i + 3] === 0 &&
               (y === 0 || y === h - 1 || elState[gridId[i + 2 - w]] !== STATE.LIQUID || elState[gridId[i + 2 + w]] !== STATE.LIQUID)) {
             const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
-            const jetVx = Math.min(5.6, 1.1 + Math.sqrt(p) * 0.56);
+            const jetVx = Math.min(4.2, 1.0 + Math.sqrt(p) * 0.45);
             clearCell(x, y);
             gridUpdated[i] = stepStamp;
             spawnFlyingCell(x + 1, y, jetVx, -0.1 + (rand() - 0.5) * 0.18, id, tmp, pal, v, 16, 0);
@@ -2351,7 +2573,7 @@ window.DorvimEngine = (function () {
               gridId[i - 2] === 0 && gridId[i - 3] === 0 &&
               (y === 0 || y === h - 1 || elState[gridId[i - 2 - w]] !== STATE.LIQUID || elState[gridId[i - 2 + w]] !== STATE.LIQUID)) {
             const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
-            const jetVx = -Math.min(5.6, 1.1 + Math.sqrt(p) * 0.56);
+            const jetVx = -Math.min(4.2, 1.0 + Math.sqrt(p) * 0.45);
             clearCell(x, y);
             gridUpdated[i] = stepStamp;
             spawnFlyingCell(x - 1, y, jetVx, -0.1 + (rand() - 0.5) * 0.18, id, tmp, pal, v, 16, 0);
@@ -2408,7 +2630,7 @@ window.DorvimEngine = (function () {
 
       const absVx = vx < 0 ? -vx : vx;
       const baseDisp = elDisp[id] || 2;
-      const reach = Math.min(9, baseDisp + (absVx >> 1) + (p > 10 ? 2 : 0));
+      const reach = Math.min(6, baseDisp + (absVx >> 1) + (p > 10 ? 2 : 0));
 
       for (let step = 1; step <= reach; step++) {
         const nx = x + dir * step;
@@ -3008,6 +3230,9 @@ window.DorvimEngine = (function () {
         }
       }
 
+      // A flame licking fuel clings to it for a while instead of floating away.
+      if (!isCold && rand() < 0.82 && touchesFuel(x, y)) return true;
+
       const wx = getWindX(x, y);
       const dx = (wx > 0.2 || wx < -0.2) && rand() < Math.min(0.88, Math.abs(wx) * 0.45)
         ? (wx > 0 ? 1 : -1) : (randInt(3) - 1);
@@ -3017,6 +3242,14 @@ window.DorvimEngine = (function () {
       else if (nx >= 0 && nx < w && gridId[y * w + nx] === 0) moveCell(i, y * w + nx, x, y, nx, y);
       return true;
     }
+    function touchesFuel(x, y) {
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX4[k], ny = y + DY4[k];
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && elFlammable[gridId[ny * w + nx]] > 0) return true;
+      }
+      return false;
+    }
+
     specialFn[ID.fire] = fnFire;
     specialFn[ID.blue_fire] = fnFire;
     specialFn[ID.purple_fire] = fnFire;
@@ -3069,6 +3302,16 @@ window.DorvimEngine = (function () {
         else if (nid === ID.gunpowder && rand() < 0.45) { explode(nx, ny, 5, { heat: 720 }); return true; }
         else if (nid === ID.methane && rand() < 0.5) { explode(nx, ny, 8, { heat: 850 }); return true; }
         else if (nid === ID.hydrogen && rand() < 0.6) { explode(nx, ny, 10, { color: [152, 208, 255] }); return true; }
+        // Glowing embers pass the fire on to neighbouring fuel.
+        else if (elFlammable[nid] > 0 && elBurnIntoId[nid] === ID.ember && rand() < elFlammable[nid] * 0.08) {
+          setCell(nx, ny, ID.ember);
+        } else if (elIsWaterLike[nid]) {
+          // Water douses an ember with a hiss.
+          if (rand() < 0.5) setCell(nx, ny, ID.steam);
+          setCell(x, y, ID.charcoal);
+          Audio.playSizzle();
+          return true;
+        }
       }
       if (rand() < 0.09 && y > 0 && gridId[i - w] === 0) {
         setCell(x, y - 1, ID.fire);
@@ -5221,6 +5464,7 @@ window.DorvimEngine = (function () {
     function step() {
       tickCount++;
       siphonBudget = 12;
+      blastsThisTick = 0;
       if ((tickCount & 7) === 0) rainbowHueTick++;
       stepStamp++;
       if (stepStamp > 254) {
@@ -5231,6 +5475,7 @@ window.DorvimEngine = (function () {
       stepWind();
       stepShockwaves();
       stepFlyingCells();
+      stepBlastFx();
       if (grabActive) tickGrab();
       if ((tickCount & 7) === 0) stepWeathering();
       if ((tickCount & 7) === 4) stepSlowEcology();
@@ -5331,12 +5576,7 @@ window.DorvimEngine = (function () {
                     continue;
                   }
                 }
-                if (
-                  id !== ID.lava && id !== ID.heater && id !== ID.cooler && id !== ID.fire &&
-                  id !== ID.blue_fire && id !== ID.purple_fire && id !== ID.cold_fire &&
-                  id !== ID.liquid_nitrogen && id !== ID.liquid_oxygen && id !== ID.liquid_helium &&
-                  id !== ID.torch && id !== ID.dry_ice && id !== ID.corium
-                ) {
+                if (!elKeepsTemp[id]) {
                   const dt = AMBIENT_TEMP - gridTemp[i];
                   if (dt > 1.0 || dt < -1.0) {
                     gridTemp[i] += dt * (id === ID.steam ? 0.0012 : 0.0044);
@@ -5378,8 +5618,13 @@ window.DorvimEngine = (function () {
                 continue;
               }
               if (elHasTempLow[id] && temp <= elTempLow[id]) {
-                transformCell(i, elStateLowId[id], true);
-                continue;
+                // Molten drops stay liquid while falling, so no rock hangs mid-air.
+                const airborneMelt = elTempLow[id] > 100 && elState[id] === STATE.LIQUID &&
+                  y < h - 1 && gridId[i + w] === 0 && !zeroG;
+                if (!airborneMelt) {
+                  transformCell(i, elStateLowId[id], true);
+                  continue;
+                }
               }
               const flam = elFlammable[id];
               if (flam > 0 && temp >= elBurnTemp[id] && rand() < flam * 0.16) {
@@ -5447,100 +5692,148 @@ window.DorvimEngine = (function () {
     }
 
     // -----------------------------------------------------------------------
-    // Ultra-Fast Handcrafted Renderer (Water Depth/Caustics/Foam + 4 Views!)
+    // Renderer: redraws only chunks that changed (or animate), keeps glow per
+    // chunk and only repaints the FX layer while something is moving.
     // -----------------------------------------------------------------------
     function render() {
+      renderFrame++;
       const isNight = viewMode === VIEW_NIGHT;
       const isThermal = viewMode === VIEW_THERMAL;
       const isFlow = viewMode === VIEW_FLOW;
-      const bgPackedRow = isNight ? bgPackedNight : (isFlow ? bgPackedFlow : bgPackedNormal);
-      const bgRRow = isNight ? bgNightR : bgNormR;
-      const bgGRow = isNight ? bgNightG : bgNormG;
-      const bgBRow = isNight ? bgNightB : bgNormB;
-
+      const bg32 = isNight ? bgNight32 : (isFlow ? bgFlow32 : bgDay32);
       const doBloom = bloomEnabled && !isThermal && !isFlow && glow32 != null;
-      const tw = glowTiny ? glowTiny.width : 1;
-      const th = glowTiny ? glowTiny.height : 1;
-      let hasGlow = false;
-      if (doBloom) glow32.fill(0);
 
-      const tScale = (THERMAL_LUT_LEN - 1) / (THERMAL_MAX - THERMAL_MIN);
-      const tAnim = tickCount >> 2;
       const forceFull = fullRenderDirty;
       fullRenderDirty = false;
-      let anyChunkDrawn = forceFull;
+      if (forceFull && glow32) { glow32.fill(0); chunkGlow.fill(0); glowChunks = 0; glowDirty = true; }
+
+      let drawn = 0;
+      let minCx = cw, minCy = ch, maxCx = -1, maxCy = -1;
+      const slowPhase = renderFrame & 3;
 
       for (let cy = 0; cy < ch; cy++) {
         const cRow = cy * cw;
-        const yMin = cy * CHUNK_SIZE;
-        const yMax = Math.min(h - 1, yMin + CHUNK_SIZE - 1);
-
         for (let cx = 0; cx < cw; cx++) {
           const ci = cRow + cx;
-          if (!forceFull && !chunkVisDirty[ci] && !chunkNow[ci] && !chunkAnim[ci]) continue;
-          anyChunkDrawn = true;
+          if (!forceFull && !chunkVisDirty[ci] && !chunkNow[ci]) {
+            const anim = chunkAnim[ci];
+            if (anim === 0 || (anim === 1 && ((ci & 3) !== slowPhase))) continue;
+          }
           chunkVisDirty[ci] = 0;
-          let chunkHasAnim = false;
+          drawn++;
+          if (cx < minCx) minCx = cx;
+          if (cx > maxCx) maxCx = cx;
+          if (cy < minCy) minCy = cy;
+          if (cy > maxCy) maxCy = cy;
 
           const xMin = cx * CHUNK_SIZE;
           const xMax = Math.min(w - 1, xMin + CHUNK_SIZE - 1);
+          const yMin = cy * CHUNK_SIZE;
+          const yMax = Math.min(h - 1, yMin + CHUNK_SIZE - 1);
 
-          for (let y = yMin; y <= yMax; y++) {
-            const row = y * w;
-            const gy = Math.min(th - 1, (y / 6) | 0);
-            const gRow = gy * tw;
-            const rowBgPacked = bgPackedRow[y];
-            const bgr = bgRRow[y], bgg = bgGRow[y], bgb = bgBRow[y];
-
-            for (let x = xMin; x <= xMax; x++) {
-              const i = row + x;
-              const id = gridId[i];
-
-              // --- MODE 2: THERMAL VIEW ---
-              if (isThermal) {
-                let ti = ((gridTemp[i] - THERMAL_MIN) * tScale) | 0;
-                if (ti < 0) ti = 0;
-                else if (ti >= THERMAL_LUT_LEN) ti = THERMAL_LUT_LEN - 1;
-                pixels32[i] = id === 0 ? thermalBgLUT[ti] : thermalLUT[ti];
-                continue;
-              }
-
-              // --- MODE 4: FLOW & HYDROSTATIC PRESSURE VIEW ---
-              if (isFlow) {
-                if (id === 0) {
-                  pixels32[i] = rowBgPacked;
-                } else if (gridCharge[i] > 0) {
-                  pixels32[i] = packRGBA(255, 224, 96, 255);
-                  chunkHasAnim = true;
-                } else if (elState[id] === STATE.LIQUID) {
-                  const depthP = Math.max(0, (gridPress[i] - ((512 - y) << 2)) >> 2);
-                  const spd = Math.abs(gridVx[i]) + Math.abs(gridVy[i]);
-                  if (spd >= 4) pixels32[i] = packRGBA(244, 252, 255, 255);
-                  else pixels32[i] = flowPressLUT[Math.min(255, depthP * 3 + spd * 14)];
-                } else if (elState[id] === STATE.SOLID) {
-                  pixels32[i] = packRGBA(44, 50, 62, 255);
-                } else {
-                  pixels32[i] = packRGBA(92, 108, 128, 255);
-                }
-                continue;
-              }
-
-              if (id === 0) {
-                pixels32[i] = rowBgPacked;
-                continue;
-              }
-
-          let r, g, b;
-          const v = gridVar[i];
-          if (elHasPal[id]) {
-            const pal = elPalettes[id];
-            const c = pal[gridPal[i] % elPalLens[id]];
-            r = c[0] + v; g = c[1] + v; b = c[2] + v;
-          } else {
-            r = elR[id] + v; g = elG[id] + v; b = elB[id] + v;
+          if (chunkGlow[ci]) {
+            clearGlowTiles(xMin, yMin, xMax, yMax);
+            chunkGlow[ci] = 0;
+            glowChunks--;
+            glowDirty = true;
           }
 
-          // Numeric-switch procedural textures
+          if (isThermal) drawThermalChunk(xMin, yMin, xMax, yMax);
+          else if (isFlow) chunkAnim[ci] = drawFlowChunk(xMin, yMin, xMax, yMax, bg32);
+          else chunkAnim[ci] = drawChunk(xMin, yMin, xMax, yMax, ci, bg32, isNight, doBloom);
+        }
+      }
+      lastChunksDrawn = drawn;
+
+      if (drawn > 0) {
+        const px = minCx * CHUNK_SIZE, py = minCy * CHUNK_SIZE;
+        const pw = Math.min(w, (maxCx + 1) * CHUNK_SIZE) - px;
+        const ph = Math.min(h, (maxCy + 1) * CHUNK_SIZE) - py;
+        simCtx.putImageData(imgData, 0, 0, px, py, pw, ph);
+      }
+
+      renderFx(isNight, isFlow, doBloom);
+    }
+
+    function clearGlowTiles(xMin, yMin, xMax, yMax) {
+      const gw = glowW;
+      for (let gy = yMin >> 2; gy <= (yMax >> 2); gy++) {
+        const row = gy * gw;
+        for (let gx = xMin >> 2; gx <= (xMax >> 2); gx++) glow32[row + gx] = 0;
+      }
+    }
+
+    function drawThermalChunk(xMin, yMin, xMax, yMax) {
+      const tScale = (THERMAL_LUT_LEN - 1) / (THERMAL_MAX - THERMAL_MIN);
+      for (let y = yMin; y <= yMax; y++) {
+        const row = y * w;
+        for (let x = xMin; x <= xMax; x++) {
+          const i = row + x;
+          let ti = ((gridTemp[i] - THERMAL_MIN) * tScale) | 0;
+          if (ti < 0) ti = 0;
+          else if (ti >= THERMAL_LUT_LEN) ti = THERMAL_LUT_LEN - 1;
+          pixels32[i] = gridId[i] === 0 ? thermalBgLUT[ti] : thermalLUT[ti];
+        }
+      }
+    }
+
+    function drawFlowChunk(xMin, yMin, xMax, yMax, bg32) {
+      let anim = 0;
+      for (let y = yMin; y <= yMax; y++) {
+        const row = y * w;
+        for (let x = xMin; x <= xMax; x++) {
+          const i = row + x;
+          const id = gridId[i];
+          if (id === 0) {
+            pixels32[i] = bg32[i];
+          } else if (gridCharge[i] > 0) {
+            pixels32[i] = FLOW_CHARGE;
+            anim = 2;
+          } else if (elState[id] === STATE.LIQUID) {
+            const depthP = Math.max(0, (gridPress[i] - ((512 - y) << 2)) >> 2);
+            const spd = Math.abs(gridVx[i]) + Math.abs(gridVy[i]);
+            pixels32[i] = spd >= 4 ? FLOW_FAST : flowPressLUT[Math.min(255, depthP * 3 + spd * 14)];
+          } else if (elState[id] === STATE.SOLID) {
+            pixels32[i] = FLOW_SOLID;
+          } else {
+            pixels32[i] = FLOW_OTHER;
+          }
+        }
+      }
+      return anim;
+    }
+
+    function drawChunk(xMin, yMin, xMax, yMax, ci, bg32, isNight, doBloom) {
+      let anim = 0;
+      let chunkHasGlow = false;
+      const tAnim = tickCount >> 2;
+      const gw = glowW;
+
+      for (let y = yMin; y <= yMax; y++) {
+        const row = y * w;
+        const bgr = isNight ? bgNightR[y] : bgNormR[y];
+        const bgg = isNight ? bgNightG[y] : bgNormG[y];
+        const bgb = isNight ? bgNightB[y] : bgNormB[y];
+        const nRow = (y & 63) << 6;
+
+        for (let x = xMin; x <= xMax; x++) {
+          const i = row + x;
+          const id = gridId[i];
+          if (id === 0) { pixels32[i] = bg32[i]; continue; }
+
+          const st = elState[id];
+          const kind = elDrawKind[id];
+          let k, v = gridVar[i];
+          if (elSmoothTex[id]) {
+            // Sampled twice as wide as tall, so it reads as layered rock.
+            const n = nRow | ((x >> 1) & 63);
+            k = (id << 3) | patch[n];
+            v = ((grain[n] * 0.55 + v * 0.35) | 0) + (v < -30 ? v : 0); // -30 and below is soot
+          } else {
+            k = (id << 3) | (gridPal[i] & 7);
+          }
+          let r = palR[k] + v, g = palG[k] + v, b = palB[k] + v;
+
           const pat = elPattern[id];
           if (pat !== 0) {
             if (pat === PAT.BRICK) {
@@ -5557,9 +5850,6 @@ window.DorvimEngine = (function () {
               if (y % 5 === 2) { r = 236; g = 228; b = 208; }
             } else if (pat === PAT.WIRE) {
               if (((x + y) & 1) === 0) { r += 11; g += 9; b += 5; }
-            } else if (pat === PAT.STONE) {
-              const stn = (((x * 3 + y * 5) & 7) === 0) ? 10 : ((((x * 5 - y * 3) & 7) === 0) ? -11 : 0);
-              r += stn; g += stn; b += stn;
             } else if (pat === PAT.CONCRETE) {
               if ((y & 7) === 0) { r -= 14; g -= 14; b -= 14; }
               else if (((x ^ y) & 3) === 0) { r += 6; g += 6; b += 5; }
@@ -5570,12 +5860,14 @@ window.DorvimEngine = (function () {
               if ((y & 7) === 0) { r -= 16; g -= 16; b -= 14; }
             } else if (pat === PAT.TURBINE) {
               const spin = gridLife[i] > 0 ? tAnim : 0;
+              if (spin) anim = 2;
               if (((x + y + spin) & 3) === 0) { r += 28; g += 34; b += 38; }
               else if (((x - y - spin) & 3) === 0) { r -= 16; g -= 14; b -= 10; }
             } else if (pat === PAT.PATINA) {
               if (((x * 7 + y * 3) & 7) === 0) { r += 14; g += 20; b += 12; }
               else if (((x * 3 + y * 11) & 15) === 0) { r -= 18; g -= 8; b -= 12; }
             } else if (pat === PAT.CRYSTAL) {
+              if (anim === 0) anim = 1;
               if (((x * 2 + y) % 5) === 0) { r += 26; g += 28; b += 30; }
               if (((x * 11 + y * 7 + tAnim) & 31) === 0) { r += 36; g += 36; b += 40; }
             } else if (pat === PAT.SCAFFOLD) {
@@ -5584,161 +5876,194 @@ window.DorvimEngine = (function () {
             }
           }
 
-          // Subtle skylight top-edge highlight & buried depth shading
-          const st = elState[id];
+          // Top-edge light and buried shading give solids and powders volume.
           if (st === STATE.SOLID || st === STATE.POWDER) {
-            if (y > 0 && gridId[i - w] === 0) { r += 14; g += 13; b += 10; }
+            if (y > 0 && gridId[i - w] === 0) { r += 20; g += 18; b += 14; }
+            else if (y > 1 && gridId[i - w * 2] === 0) { r += 8; g += 7; b += 5; }
             else if (y > 2 && y < h - 1 && gridId[i - w] !== 0 && gridId[i + w] !== 0 &&
                      x > 0 && x < w - 1 && gridId[i - 1] !== 0 && gridId[i + 1] !== 0) {
-              r -= 7; g -= 7; b -= 6;
+              r -= 8; g -= 8; b -= 6;
             }
           }
 
           let glowFlag = elHasGlow[id];
           let gr = elGlowR[id], gg = elGlowG[id], gb = elGlowB[id], gs = elGlowStr[id];
 
-          // --- GORGEOUS HYDRODYNAMIC WATER VISUALS (Depth, Caustics, Meniscus & White Foam!) ---
-          if (elIsWaterLike[id]) {
-            const p = Math.max(0, (gridPress[i] - ((512 - y) << 2)) >> 2);
-            const foam = gridLife[i];
-            const vx = gridVx[i];
-            const vy = gridVy[i];
-            const speed = (vx < 0 ? -vx : vx) + (vy < 0 ? -vy : vy);
-
-            if (y > 0 && gridId[i - w] === 0) {
-              // Crisp shimmering surface meniscus rim
-              const ripple = (((x + tAnim + (vx > 0 ? 1 : 0)) & 7) === 0) ? 46 : 22;
-              r += ripple; g += ripple + 8; b += ripple + 10;
+          if (kind === DRAW_WATER) {
+            if (anim === 0) anim = 1;
+            const press = gridPress[i] - ((512 - y) << 2);
+            const depth = press > 0 ? (press > 176 ? 44 : press >> 2) : 0;
+            const surface = y > 0 && (gridId[i - w] === 0 || elState[gridId[i - w]] === STATE.GAS);
+            if (surface) {
+              const ripple = (((x + tAnim + (gridVx[i] > 0 ? 1 : 0)) & 7) < 2) ? 62 : 38;
+              r += ripple; g += ripple + 8; b += ripple + 6;
             } else {
-              // Subsurface depth shading (bright aqua shallow -> deep oceanic sapphire!)
-              const depth = p > 44 ? 44 : p;
-              r -= (depth * 0.65) | 0;
-              g -= (depth * 0.52) | 0;
-              b -= (depth * 0.14) | 0;
-              // Delicate animated underwater caustics near surface!
-              if (depth < 18 && (((x * 3 + y * 2 + tAnim) & 15) === 0)) {
-                r += 16; g += 22; b += 18;
-              }
+              const near = y > 1 && gridId[i - w * 2] === 0;
+              r += (near ? 14 : 0) - depth * 0.75;
+              g += (near ? 18 : 0) - depth * 0.95;
+              b += (near ? 16 : 0) - depth * 0.6;
+              if (depth < 20 && (((x + y * 2 + tAnim + ((y >> 2) & 3)) & 23) === 0)) { r += 14; g += 20; b += 16; }
             }
-
-            // Sparkling white aeration foam on splashing waterfalls & fast waves!
-            if (foam > 0 || speed >= 4) {
-              const fAmt = Math.min(0.86, (foam * 0.045) + (speed >= 4 ? 0.35 : 0));
-              r = r + (242 - r) * fAmt;
-              g = g + (250 - g) * fAmt;
-              b = b + (255 - b) * fAmt;
+            const speed = Math.abs(gridVx[i]) + Math.abs(gridVy[i]);
+            const foam = gridLife[i];
+            if (foam > 4 || speed >= 5) {
+              const f = Math.min(0.7, foam * 0.032 + (speed >= 5 ? 0.25 : 0));
+              r += (232 - r) * f; g += (244 - g) * f; b += (252 - b) * f;
+              if (anim === 0) anim = 1;
             }
-
             if (gridCharge[i] >= 2) {
-              // Ethereal nuclear Cherenkov blue glow!
-              r = 72; g = 188; b = 255;
+              r = 72; g = 188; b = 255; anim = 2;
               glowFlag = 1; gr = 56; gg = 184; gb = 255; gs = 0.88;
             }
-          } else if (id === ID.copper && gridLife[i] > 18) {
-            const ox = gridLife[i] / 255;
-            if (ox < 0.5) {
-              const u = ox * 2;
-              r = r * (1 - u * 0.32) + 128 * u * 0.32;
-              g = g * (1 - u * 0.25) + 92 * u * 0.25;
-              b = b * (1 - u * 0.2) + 74 * u * 0.2;
-            } else {
-              const u = (ox - 0.5) * 2;
-              r = (r * 0.68 + 41) * (1 - u) + 96 * u;
-              g = (g * 0.75 + 23) * (1 - u) + 176 * u;
-              b = (b * 0.8 + 15) * (1 - u) + 148 * u;
+          } else if (kind === DRAW_LIQUID) {
+            const surface = y > 0 && gridId[i - w] === 0;
+            if (surface) { r += 26; g += 24; b += 22; }
+            else {
+              const press = gridPress[i] - ((512 - y) << 2);
+              const depth = press > 0 ? (press > 120 ? 30 : press >> 2) : 0;
+              r -= depth * 0.8; g -= depth * 0.8; b -= depth * 0.6;
             }
-          } else if (id === ID.iron && gridLife[i] > 40) {
-            const u = (gridLife[i] - 40) / 215;
-            r = r * (1 - u * 0.45) + 168 * u * 0.45;
-            g = g * (1 - u * 0.45) + 84 * u * 0.45;
-            b = b * (1 - u * 0.45) + 48 * u * 0.45;
-          } else if (id === ID.e_wall && (gridCharge[i] > 0 || gridLife[i] > 0)) {
-            // Open electrified floodgate looks translucent glowing cyan!
-            r = bgr * 0.65 + 78 * 0.35;
-            g = bgg * 0.65 + 218 * 0.35;
-            b = bgb * 0.65 + 238 * 0.35;
-            glowFlag = 1; gr = 86; gg = 224; gb = 248; gs = 0.45;
-          } else if (id === ID.tungsten && (gridCharge[i] > 0 || gridLife[i] > 0 || gridTemp[i] > 900)) {
-            // Incandescent lightbulb filament glow!
-            r = 255; g = 244; b = 204;
-            glowFlag = 1; gr = 255; gg = 236; gb = 172; gs = 1.0;
-          } else if (id === ID.neon_gas && (gridCharge[i] > 0 || gridLife[i] > 0)) {
-            r = 255; g = 92; b = 128;
-            glowFlag = 1; gr = 255; gg = 82; gb = 132; gs = 0.92;
-          } else if (id === ID.fuel_rod) {
-            if (gridTemp[i] > 650) {
-              const hu = Math.min(1, (gridTemp[i] - 650) / 800);
-              r = r + (255 - r) * hu; g = g + (120 - g) * hu; b = b * (1 - hu * 0.7);
-              glowFlag = 1; gr = 255; gg = 128; gb = 52; gs = 0.92;
-            } else if (gridLife[i] > 0) {
-              r = 92; g = 216; b = 248;
-              glowFlag = 1; gr = 68; gg = 196; gb = 255; gs = 0.82;
+            if (glowFlag) {
+              // Molten materials churn slowly.
+              const n = grain[(((y - (tAnim >> 2)) & 63) << 6) | ((x + (tAnim >> 3)) & 63)];
+              r += n * 2; g += n * 1.6; b += n * 0.5;
+              if (anim === 0) anim = 1;
             }
-          } else if ((id === ID.steam_turbine || id === ID.water_wheel || id === ID.wind_turbine) && gridLife[i] > 0) {
-            r += 32; g += 56; b += 48;
-            glowFlag = 1; gr = 126; gg = 224; gb = 255; gs = 0.56;
-          } else if (id === ID.fire) {
-            const u = Math.min(1, gridLife[i] / 34);
-            r = 216 + u * 39; g = 68 + u * 168; b = 34 + u * 86;
-          } else if (id === ID.blue_fire) {
-            const u = Math.min(1, gridLife[i] / 34);
-            r = 86 + u * 124; g = 164 + u * 82; b = 246 + u * 9;
-          } else if (id === ID.purple_fire) {
-            const u = Math.min(1, gridLife[i] / 34);
-            r = 178 + u * 74; g = 74 + u * 112; b = 238 + u * 17;
-          } else if (id === ID.cold_fire) {
-            const u = Math.min(1, gridLife[i] / 34);
-            r = 104 + u * 116; g = 224 + u * 28; b = 246 + u * 9;
-          } else if (id === ID.lamp) {
-            if (gridCharge[i] > 0 || gridLife[i] > 0) {
-              r = 255; g = 234; b = 148;
-              glowFlag = 1; gr = 255; gg = 216; gb = 108; gs = 0.98;
+          } else if (kind === DRAW_FIRE) {
+            anim = 2;
+            const flick = ((x * 7 + y * 13 + renderFrame * 3) & 7) - 3;
+            let u = gridLife[i] / 34;
+            u = u > 1 ? 1 : u;
+            if (id === ID.fire) { r = 188 + u * 67 + flick * 3; g = 34 + u * u * 200 + flick * 7; b = 18 + u * u * u * 130; }
+            else if (id === ID.blue_fire) { r = 50 + u * u * 160 + flick * 3; g = 110 + u * 136 + flick * 5; b = 232 + u * 23; }
+            else if (id === ID.purple_fire) { r = 128 + u * 124 + flick * 4; g = 40 + u * u * 160; b = 200 + u * 55; }
+            else { r = 90 + u * 130; g = 196 + u * 56 + flick * 4; b = 240 + u * 15; }
+            if (u < 0.3) {
+              const fade = 0.45 + u * 1.8;
+              r = bgr + (r - bgr) * fade; g = bgg + (g - bgg) * fade; b = bgb + (b - bgb) * fade;
             }
-          } else if (id === ID.led) {
-            if (gridCharge[i] > 0 || gridLife[i] > 0) {
-              const blink = (tickCount & 15) < 10;
-              r = blink ? 255 : 220; g = blink ? 86 : 48; b = 68;
-              glowFlag = 1; gr = 255; gg = 78; gb = 64; gs = blink ? 0.96 : 0.55;
+          } else if (kind === DRAW_GAS) {
+            // Smoke and steam thin out as they die.
+            const life = gridLife[i];
+            let a = elAlpha[id];
+            if (life > 0 && life < 40) a *= 0.25 + life / 53;
+            if (y < h - 1 && gridId[i + w] === 0) { r -= 8; g -= 8; b -= 6; }
+            else if (y > 0 && gridId[i - w] === 0) { r += 10; g += 10; b += 10; }
+            r = r * a + bgr * (1 - a); g = g * a + bgg * (1 - a); b = b * a + bgb * (1 - a);
+            if (gridCharge[i] > 0 && id === ID.neon_gas) {
+              r = 255; g = 92; b = 128; anim = 2;
+              glowFlag = 1; gr = 255; gg = 82; gb = 132; gs = 0.92;
+            } else if (id === ID.neon_gas && gridLife[i] > 0) {
+              r = 255; g = 92; b = 128; anim = 2;
+              glowFlag = 1; gr = 255; gg = 82; gb = 132; gs = 0.92;
             }
-          } else if (id === ID.solar_panel && gridLife[i] > 0) {
-            r += 16; g += 28; b += 42;
-          } else if (id === ID.firefly) {
-            const pulse = 0.55 + 0.45 * Math.sin(gridLife[i] * 0.16);
-            r = 205 + 50 * pulse; g = 185 + 65 * pulse; b = 64 + 78 * pulse;
-            glowFlag = 1; gr = 255; gg = 228; gb = 96; gs = 0.45 + 0.5 * pulse;
-          } else if (id === ID.aurora) {
-            const wave = Math.sin(x * 0.08 + tickCount * 0.05) * 0.5 + 0.5;
-            r = 82 + wave * 96; g = 236 - wave * 82; b = 186 + wave * 64;
-            glowFlag = 1; gr = r | 0; gg = g | 0; gb = b | 0; gs = 0.65;
-          } else if (id === ID.glitter || id === ID.gold || id === ID.silver || id === ID.mercury || id === ID.diamond || id === ID.molten_gallium) {
+          } else if (kind === DRAW_SPECIAL) {
+            if (id === ID.copper) {
+              if (gridLife[i] > 18) {
+                const ox = gridLife[i] / 255;
+                if (ox < 0.5) {
+                  const u = ox * 2;
+                  r = r * (1 - u * 0.32) + 128 * u * 0.32;
+                  g = g * (1 - u * 0.25) + 92 * u * 0.25;
+                  b = b * (1 - u * 0.2) + 74 * u * 0.2;
+                } else {
+                  const u = (ox - 0.5) * 2;
+                  r = (r * 0.68 + 41) * (1 - u) + 96 * u;
+                  g = (g * 0.75 + 23) * (1 - u) + 176 * u;
+                  b = (b * 0.8 + 15) * (1 - u) + 148 * u;
+                }
+              }
+            } else if (id === ID.iron) {
+              if (gridLife[i] > 40) {
+                const u = (gridLife[i] - 40) / 215;
+                r = r * (1 - u * 0.45) + 168 * u * 0.45;
+                g = g * (1 - u * 0.45) + 84 * u * 0.45;
+                b = b * (1 - u * 0.45) + 48 * u * 0.45;
+              }
+            } else if (id === ID.e_wall) {
+              if (gridCharge[i] > 0 || gridLife[i] > 0) {
+                r = bgr * 0.65 + 27; g = bgg * 0.65 + 76; b = bgb * 0.65 + 83; anim = 2;
+                glowFlag = 1; gr = 86; gg = 224; gb = 248; gs = 0.45;
+              }
+            } else if (id === ID.tungsten) {
+              if (gridCharge[i] > 0 || gridLife[i] > 0 || gridTemp[i] > 900) {
+                r = 255; g = 244; b = 204; anim = 2;
+                glowFlag = 1; gr = 255; gg = 236; gb = 172; gs = 1.0;
+              }
+            } else if (id === ID.fuel_rod) {
+              if (gridTemp[i] > 650) {
+                const hu = Math.min(1, (gridTemp[i] - 650) / 800);
+                r = r + (255 - r) * hu; g = g + (120 - g) * hu; b = b * (1 - hu * 0.7); anim = 2;
+                glowFlag = 1; gr = 255; gg = 128; gb = 52; gs = 0.92;
+              } else if (gridLife[i] > 0) {
+                r = 92; g = 216; b = 248; anim = 2;
+                glowFlag = 1; gr = 68; gg = 196; gb = 255; gs = 0.82;
+              }
+            } else if (id === ID.steam_turbine || id === ID.water_wheel || id === ID.wind_turbine) {
+              if (gridLife[i] > 0) {
+                r += 32; g += 56; b += 48; anim = 2;
+                glowFlag = 1; gr = 126; gg = 224; gb = 255; gs = 0.56;
+              }
+            } else if (id === ID.lamp) {
+              if (gridCharge[i] > 0 || gridLife[i] > 0) {
+                r = 255; g = 234; b = 148; anim = 2;
+                glowFlag = 1; gr = 255; gg = 216; gb = 108; gs = 0.98;
+              }
+            } else if (id === ID.led) {
+              if (gridCharge[i] > 0 || gridLife[i] > 0) {
+                const blink = (tickCount & 15) < 10;
+                r = blink ? 255 : 220; g = blink ? 86 : 48; b = 68; anim = 2;
+                glowFlag = 1; gr = 255; gg = 78; gb = 64; gs = blink ? 0.96 : 0.55;
+              }
+            } else if (id === ID.solar_panel) {
+              if (gridLife[i] > 0) { r += 16; g += 28; b += 42; anim = 2; }
+            } else if (id === ID.firefly) {
+              const pulse = 0.55 + 0.45 * Math.sin(gridLife[i] * 0.16);
+              r = 205 + 50 * pulse; g = 185 + 65 * pulse; b = 64 + 78 * pulse; anim = 2;
+              glowFlag = 1; gr = 255; gg = 228; gb = 96; gs = 0.45 + 0.5 * pulse;
+            } else if (id === ID.aurora) {
+              const wave = Math.sin(x * 0.08 + tickCount * 0.05) * 0.5 + 0.5;
+              r = 82 + wave * 96; g = 236 - wave * 82; b = 186 + wave * 64; anim = 2;
+              glowFlag = 1; gr = r | 0; gg = g | 0; gb = b | 0; gs = 0.65;
+            } else if (id === ID.cloner) {
+              if (gridMeta[i] > 0 && ((x + y) & 1) === 0) {
+                const mid = gridMeta[i];
+                r = (r + elR[mid]) * 0.5; g = (g + elG[mid]) * 0.5; b = (b + elB[mid]) * 0.5;
+              }
+            } else if (id === ID.pipe) {
+              if (gridMeta[i] > 0) {
+                const mid = gridMeta[i];
+                r = r * 0.45 + elR[mid] * 0.55; g = g * 0.45 + elG[mid] * 0.55; b = b * 0.45 + elB[mid] * 0.55;
+              }
+            }
+          } else if (kind === DRAW_SPARKLE) {
+            if (anim === 0) anim = 1;
             if (((x * 13 + y * 7 + tAnim) & 15) === 0) { r += 52; g += 50; b += 46; }
-          } else if (id === ID.cloner && gridMeta[i] > 0) {
-            if (((x + y) & 1) === 0) {
-              const mid = gridMeta[i];
-              r = (r + elR[mid]) * 0.5; g = (g + elG[mid]) * 0.5; b = (b + elB[mid]) * 0.5;
+          }
+
+          if (gridCharge[i] > 0) {
+            if (anim < 2) anim = 2;
+            if (gridCharge[i] >= 3 && kind !== DRAW_WATER && id !== ID.lamp && id !== ID.led &&
+                id !== ID.e_wall && id !== ID.tungsten && id !== ID.neon_gas) {
+              r += 88; g += 80; b += 36;
+              if (!glowFlag) { glowFlag = 1; gr = 255; gg = 228; gb = 122; gs = 0.52; }
             }
-          } else if (id === ID.pipe && gridMeta[i] > 0) {
-            const mid = gridMeta[i];
-            r = r * 0.45 + elR[mid] * 0.55; g = g * 0.45 + elG[mid] * 0.55; b = b * 0.45 + elB[mid] * 0.55;
           }
 
-          if (gridCharge[i] >= 3 && id !== ID.lamp && id !== ID.led && id !== ID.e_wall && id !== ID.tungsten && id !== ID.neon_gas && !elIsWaterLike[id]) {
-            r += 88; g += 80; b += 36;
-            if (!glowFlag) { glowFlag = 1; gr = 255; gg = 228; gb = 122; gs = 0.52; }
-          }
-
-          if (!glowFlag && gridTemp[i] > 380 && st === STATE.SOLID) {
+          if (!glowFlag && st === STATE.SOLID && gridTemp[i] > 380) {
             const heatU = Math.min(1, (gridTemp[i] - 380) / 700);
-            r = r + (255 - r) * heatU * 0.72;
-            g = g + (118 - g) * heatU * 0.52;
-            b = b * (1 - heatU * 0.55);
+            r += (255 - r) * heatU * 0.72;
+            g += (118 - g) * heatU * 0.52;
+            b *= 1 - heatU * 0.55;
           }
 
-          const a = elAlpha[id];
-          if (a < 1) {
-            r = r * a + bgr * (1 - a);
-            g = g * a + bgg * (1 - a);
-            b = b * a + bgb * (1 - a);
+          if (kind !== DRAW_GAS) {
+            const a = elAlpha[id];
+            if (a < 1) {
+              r = r * a + bgr * (1 - a);
+              g = g * a + bgg * (1 - a);
+              b = b * a + bgb * (1 - a);
+            }
           }
 
           if (isNight && !glowFlag) {
@@ -5752,51 +6077,57 @@ window.DorvimEngine = (function () {
             ? (0xff000000 | (bi << 16) | (gi << 8) | ri) >>> 0
             : ((ri << 24) | (gi << 16) | (bi << 8) | 0xff) >>> 0;
 
-          if (elIsWaterLike[id] || pat === PAT.CRYSTAL || pat === PAT.TURBINE || glowFlag ||
-              id === ID.glitter || id === ID.gold || id === ID.silver || id === ID.mercury || id === ID.diamond) {
-            chunkHasAnim = true;
-          }
-
           if (doBloom && glowFlag) {
-            const gx = Math.min(tw - 1, (x / 6) | 0);
-            const gIdx = gRow + gx;
+            const gIdx = (y >> 2) * gw + (x >> 2);
             const ga = Math.min(255, (gs * 236) | 0);
-            if (ga > ((glow32[gIdx] >>> 24) & 255)) {
+            if (ga > ((isLittleEndian ? glow32[gIdx] >>> 24 : glow32[gIdx]) & 255)) {
               glow32[gIdx] = packRGBA(gr, gg, gb, ga);
-              hasGlow = true;
+              chunkHasGlow = true;
             }
           }
-            }
-          }
-          chunkAnim[ci] = chunkHasAnim ? 1 : 0;
         }
       }
 
-      if (anyChunkDrawn) simCtx.putImageData(imgData, 0, 0);
+      if (chunkHasGlow) {
+        chunkGlow[ci] = 1;
+        glowChunks++;
+        glowDirty = true;
+      }
+      return anim;
+    }
 
-      // =====================================================================
-      // Lightweight FX Canvas Layer (Skips work cleanly when nothing active!)
-      // =====================================================================
+    // Lightweight FX layer: skipped entirely while nothing on it changes.
+    function renderFx(isNight, isFlow, doBloom) {
       const fw = fxCanvas.width;
       const fh = fxCanvas.height;
-      fxCtx.clearRect(0, 0, fw, fh);
 
       if (shakeMag > 0.12) {
         const sx = (rand() - 0.5) * shakeMag * 1.4;
         const sy = (rand() - 0.5) * shakeMag * 1.4;
-        simCanvas.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
-        shakeMag *= 0.85;
+        const tf = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        simCanvas.style.transform = tf;
+        fxCanvas.style.transform = tf;
+        shakeMag *= 0.86;
       } else if (shakeMag > 0) {
         shakeMag = 0;
         simCanvas.style.transform = '';
+        fxCanvas.style.transform = '';
       }
 
-      // Mode 4: Wind Streamline Vectors Overlay!
+      const dynamic = flyingCells.length > 0 || shockwaves.length > 0 || fireballs.length > 0 ||
+        puffs.length > 0 || fxParticles.length > 0 || fxRings.length > 0 || fxWindLines.length > 0 ||
+        grabActive || flashAlpha > 0.01 || mirrorGuide || linePreview !== null || isNight ||
+        (isFlow && hasWind);
+      if (!dynamic && !glowDirty && !fxDirty) return;
+      fxDirty = dynamic;
+      fxCtx.clearRect(0, 0, fw, fh);
+
+      const sx = fw / w, sy = fh / h;
+
       if (isFlow && hasWind) {
-        fxCtx.save();
         fxCtx.strokeStyle = 'rgba(130, 232, 224, 0.55)';
         fxCtx.lineWidth = 1.4;
-        const sx = fw / w, sy = fh / h;
+        fxCtx.beginPath();
         for (let wy = 0; wy < windH; wy++) {
           for (let wx = 0; wx < windW; wx++) {
             const wi = wy * windW + wx;
@@ -5804,169 +6135,60 @@ window.DorvimEngine = (function () {
             if (vx * vx + vy * vy < 0.08) continue;
             const px = (wx * WIND_STEP + 4) * sx;
             const py = (wy * WIND_STEP + 4) * sy;
-            fxCtx.beginPath();
             fxCtx.moveTo(px, py);
             fxCtx.lineTo(px + vx * 6, py + vy * 6);
-            fxCtx.stroke();
           }
         }
-        fxCtx.restore();
+        fxCtx.stroke();
       }
 
-      // Starry Night Sky
-      if (isNight) {
-        fxCtx.save();
-        for (let s = 0; s < stars.length; s++) {
-          const st = stars[s];
-          if (gridId[st.gy * w + st.gx] !== 0) continue;
-          const twk = 0.25 + 0.62 * (0.5 + 0.5 * Math.sin(tickCount * st.speed + st.phase));
-          fxCtx.fillStyle = st.warm
-            ? `rgba(250, 232, 182, ${twk.toFixed(2)})`
-            : `rgba(202, 224, 252, ${twk.toFixed(2)})`;
-          const sz = st.big ? 3 : 2;
-          fxCtx.fillRect(st.gx * cellSize, st.gy * cellSize, sz, sz);
-        }
-        if (!shootingStar && rand() < 0.004) {
-          shootingStar = { x: rand() * fw * 0.7 + fw * 0.1, y: rand() * fh * 0.28 + 10, vx: 5 + rand() * 4, vy: 1.5 + rand() * 2, life: 24 };
-        }
-        if (shootingStar) {
-          const ss = shootingStar;
-          fxCtx.strokeStyle = `rgba(252, 244, 218, ${(ss.life / 24 * 0.85).toFixed(2)})`;
-          fxCtx.lineWidth = 1.6;
-          fxCtx.beginPath(); fxCtx.moveTo(ss.x, ss.y); fxCtx.lineTo(ss.x - ss.vx * 4, ss.y - ss.vy * 4); fxCtx.stroke();
-          ss.x += ss.vx; ss.y += ss.vy; ss.life--;
-          if (ss.life <= 0) shootingStar = null;
-        }
-        const mx = Math.floor(w * 0.12), my = Math.floor(h * 0.14);
-        if (mx < w && my < h && gridId[my * w + mx] === 0) {
-          const px = mx * cellSize, py = my * cellSize;
-          fxCtx.fillStyle = 'rgba(246, 232, 192, 0.15)';
-          fxCtx.beginPath(); fxCtx.arc(px, py, 26, 0, Math.PI * 2); fxCtx.fill();
-          fxCtx.fillStyle = 'rgba(250, 236, 196, 0.9)';
-          fxCtx.beginPath(); fxCtx.arc(px, py, 11, 0, Math.PI * 2); fxCtx.fill();
-          fxCtx.fillStyle = '#070a14';
-          fxCtx.beginPath(); fxCtx.arc(px + 5, py - 3, 10, 0, Math.PI * 2); fxCtx.fill();
-        }
-        fxCtx.restore();
-      }
+      if (isNight) drawNightSky(fw, fh);
 
-      // Lightweight 2-step Mipmap Bloom (zero CSS filter!)
-      if (doBloom && hasGlow && glowImg) {
-        glowTinyCtx.putImageData(glowImg, 0, 0);
-        glowMidCtx.clearRect(0, 0, glowMid.width, glowMid.height);
-        glowMidCtx.imageSmoothingEnabled = true;
-        glowMidCtx.drawImage(glowTiny, 0, 0, glowMid.width, glowMid.height);
-
-        fxCtx.save();
-        fxCtx.globalCompositeOperation = 'screen';
+      if (doBloom && glowImg && glowChunks > 0) {
+        if (glowDirty) {
+          glowTinyCtx.putImageData(glowImg, 0, 0);
+          glowMidCtx.clearRect(0, 0, glowMid.width, glowMid.height);
+          glowMidCtx.imageSmoothingEnabled = true;
+          glowMidCtx.drawImage(glowTiny, 0, 0, glowMid.width, glowMid.height);
+        }
         fxCtx.imageSmoothingEnabled = true;
-        fxCtx.globalAlpha = isNight ? 0.6 : 0.28;
-        fxCtx.drawImage(glowMid, 0, 0, fw, fh);
-        if (isNight) {
-          fxCtx.globalAlpha = 0.24;
-          fxCtx.drawImage(glowTiny, 0, 0, fw, fh);
+        fxCtx.globalAlpha = isNight ? 0.62 : 0.3;
+        fxCtx.drawImage(glowMid, 0, 0, glowMid.width, glowMid.height, 0, 0, glowMid.width * 8 * sx, glowMid.height * 8 * sy);
+        fxCtx.globalAlpha = isNight ? 0.3 : 0.16;
+        fxCtx.drawImage(glowTiny, 0, 0, glowTiny.width, glowTiny.height, 0, 0, glowTiny.width * 4 * sx, glowTiny.height * 4 * sy);
+        fxCtx.globalAlpha = 1;
+      }
+      glowDirty = false;
+
+      drawPuffs(sx, sy);
+
+      // Ballistic cells (splashes, jets, debris, bouncy balls)
+      for (let i = 0; i < flyingCells.length; i++) {
+        const fc = flyingCells[i];
+        const color = cssColor((fc.id << 3) | (fc.pal & 7));
+        const px = fc.x * sx, py = fc.y * sy;
+        if (fc.vx * fc.vx + fc.vy * fc.vy > 3.2) {
+          fxCtx.globalAlpha = 0.4;
+          fxCtx.strokeStyle = color;
+          fxCtx.lineWidth = sx * 0.75;
+          fxCtx.beginPath();
+          fxCtx.moveTo(px, py);
+          fxCtx.lineTo(px - fc.vx * sx * 1.2, py - fc.vy * sy * 1.2);
+          fxCtx.stroke();
+          fxCtx.globalAlpha = 1;
         }
-        fxCtx.restore();
+        fxCtx.fillStyle = color;
+        fxCtx.fillRect(px - sx * 0.5, py - sy * 0.5, sx + 0.5, sy + 0.5);
       }
 
-      // Ballistic Flying Cells (Water splashes, pressurized jets, bouncy balls, debris!)
-      if (flyingCells.length > 0) {
-        fxCtx.save();
-        const scaleX = fw / w, scaleY = fh / h;
-        for (let i = 0; i < flyingCells.length; i++) {
-          const fc = flyingCells[i], id = fc.id;
-          let r = elR[id], g = elG[id], b = elB[id];
-          if (elHasPal[id]) {
-            const c = elPalettes[id][fc.pal % elPalLens[id]];
-            r = c[0]; g = c[1]; b = c[2];
-          }
-          const px = fc.x * scaleX, py = fc.y * scaleY;
-          if (fc.vx * fc.vx + fc.vy * fc.vy > 3.2) {
-            fxCtx.strokeStyle = `rgba(${r},${g},${b},0.46)`;
-            fxCtx.lineWidth = scaleX * 0.85;
-            fxCtx.beginPath(); fxCtx.moveTo(px, py); fxCtx.lineTo(px - fc.vx * scaleX * 1.25, py - fc.vy * scaleY * 1.25); fxCtx.stroke();
-          }
-          fxCtx.fillStyle = `rgb(${r},${g},${b})`;
-          fxCtx.fillRect(px - scaleX * 0.5, py - scaleY * 0.5, scaleX + 0.5, scaleY + 0.5);
-        }
-        fxCtx.restore();
-      }
-
-      // Propagating Shockwave Arcs
-      if (shockwaves.length > 0) {
-        fxCtx.save();
-        const scaleX = fw / w, scaleY = fh / h;
-        for (let i = 0; i < shockwaves.length; i++) {
-          const sw = shockwaves[i];
-          const progress = sw.curR / sw.maxR;
-          const fade = Math.pow(Math.max(0, 1 - progress), 1.15);
-          const cx = sw.cx * scaleX, cy = sw.cy * scaleY, rad = sw.curR * scaleX;
-          const segStep = (Math.PI * 2) / SHOCK_SECTORS;
-
-          for (let s = 0; s < SHOCK_SECTORS; s++) {
-            const secStr = sw.sectors[s];
-            if (secStr < 0.1) continue;
-            const a0 = s * segStep, a1 = a0 + segStep + 0.02;
-            const alpha = fade * secStr;
-
-            if (rad > 10) {
-              fxCtx.strokeStyle = `rgba(10, 14, 24, ${(alpha * 0.34).toFixed(3)})`;
-              fxCtx.lineWidth = Math.max(2, (3 + sw.power * 0.18) * (1 - progress * 0.5));
-              fxCtx.beginPath(); fxCtx.arc(cx, cy, rad - 3.5, a0, a1); fxCtx.stroke();
-            }
-            fxCtx.strokeStyle = `rgba(${sw.color[0]},${sw.color[1]},${sw.color[2]},${(alpha * 0.72).toFixed(3)})`;
-            fxCtx.lineWidth = Math.max(1.5, (2.6 + sw.power * 0.12) * (1 - progress * 0.45));
-            fxCtx.beginPath(); fxCtx.arc(cx, cy, rad, a0, a1); fxCtx.stroke();
-            fxCtx.strokeStyle = `rgba(255, 252, 244, ${(alpha * 0.85).toFixed(3)})`;
-            fxCtx.lineWidth = 1.2;
-            fxCtx.beginPath(); fxCtx.arc(cx, cy, rad + 1.5, a0, a1); fxCtx.stroke();
-          }
-
-          if (sw.power >= 18 && progress > 0.15 && progress < 0.72) {
-            const wAlpha = Math.sin(((progress - 0.15) / 0.57) * Math.PI) * 0.22;
-            fxCtx.strokeStyle = `rgba(232, 244, 255, ${wAlpha.toFixed(3)})`;
-            fxCtx.lineWidth = 10 + sw.power * 0.35;
-            fxCtx.beginPath(); fxCtx.arc(cx, cy, rad * 0.86, 0, Math.PI * 2); fxCtx.stroke();
-          }
-        }
-        fxCtx.restore();
-      }
-
-      // Grab Live Overlay
-      if (grabActive) {
-        fxCtx.save();
-        const scaleX = fw / w, scaleY = fh / h;
-        const cx = grabX * scaleX, cy = grabY * scaleY;
-        const pr = Math.max(12, grabRadius * scaleX);
-
-        fxCtx.strokeStyle = 'rgba(108, 232, 214, 0.24)';
-        fxCtx.lineWidth = 1.5;
-        fxCtx.beginPath(); fxCtx.arc(cx, cy, pr * 2.0, 0, Math.PI * 2); fxCtx.stroke();
-
-        for (let i = 0; i < grabHeld.length; i++) {
-          const c = grabHeld[i], id = c.id;
-          let r = elR[id], g = elG[id], b = elB[id];
-          if (elHasPal[id]) {
-            const col = elPalettes[id][c.pal % elPalLens[id]];
-            r = col[0]; g = col[1]; b = col[2];
-          }
-          fxCtx.fillStyle = `rgb(${r},${g},${b})`;
-          fxCtx.fillRect((grabX + c.dx) * scaleX, (grabY + c.dy) * scaleY, scaleX + 0.5, scaleY + 0.5);
-        }
-
-        fxCtx.strokeStyle = 'rgba(128, 240, 224, 0.88)';
-        fxCtx.lineWidth = 2;
-        for (let a = 0; a < 4; a++) {
-          const startA = grabPulse * 0.5 + a * (Math.PI * 0.5);
-          fxCtx.beginPath(); fxCtx.arc(cx, cy, pr + 4, startA, startA + 0.65); fxCtx.stroke();
-        }
-        fxCtx.restore();
-      }
+      drawFireballs(sx, sy);
+      drawShockwaves(sx, sy);
+      if (grabActive) drawGrab(sx, sy);
 
       if (flashAlpha > 0.01) {
         fxCtx.fillStyle = `rgba(${flashColor},${flashAlpha.toFixed(3)})`;
         fxCtx.fillRect(0, 0, fw, fh);
-        flashAlpha *= 0.8;
+        flashAlpha *= 0.78;
       }
 
       if (mirrorGuide) {
@@ -5993,10 +6215,11 @@ window.DorvimEngine = (function () {
       if (fxWindLines.length > 0) {
         fxCtx.save();
         fxCtx.lineCap = 'round';
+        fxCtx.lineWidth = 1.8;
+        fxCtx.strokeStyle = 'rgb(214, 240, 238)';
         for (let i = fxWindLines.length - 1; i >= 0; i--) {
           const wl = fxWindLines[i];
-          fxCtx.strokeStyle = `rgba(214, 240, 238, ${((wl.life / wl.maxLife) * 0.44).toFixed(3)})`;
-          fxCtx.lineWidth = 1.8;
+          fxCtx.globalAlpha = (wl.life / wl.maxLife) * 0.44;
           fxCtx.beginPath(); fxCtx.moveTo(wl.x, wl.y); fxCtx.lineTo(wl.x - wl.vx * 3.6, wl.y - wl.vy * 3.6); fxCtx.stroke();
           wl.x += wl.vx; wl.y += wl.vy; wl.life--;
           if (wl.life <= 0) { fxWindLines[i] = fxWindLines[fxWindLines.length - 1]; fxWindLines.pop(); }
@@ -6005,25 +6228,25 @@ window.DorvimEngine = (function () {
       }
 
       if (fxRings.length > 0) {
-        fxCtx.save();
         for (let i = fxRings.length - 1; i >= 0; i--) {
           const rg = fxRings[i];
           const progress = 1 - rg.life / rg.maxLife;
           const curR = rg.radius + (rg.maxRadius - rg.radius) * (1 - Math.pow(1 - progress, 2));
-          fxCtx.strokeStyle = `rgba(${rg.r},${rg.g},${rg.b},${((rg.life / rg.maxLife) * 0.55).toFixed(3)})`;
+          fxCtx.globalAlpha = (rg.life / rg.maxLife) * 0.55;
+          fxCtx.strokeStyle = rg.color;
           fxCtx.lineWidth = 2.2 * (1 - progress * 0.6);
           fxCtx.beginPath(); fxCtx.arc(rg.x, rg.y, curR, 0, Math.PI * 2); fxCtx.stroke();
           rg.life--;
           if (rg.life <= 0) { fxRings[i] = fxRings[fxRings.length - 1]; fxRings.pop(); }
         }
-        fxCtx.restore();
+        fxCtx.globalAlpha = 1;
       }
 
       if (fxParticles.length > 0) {
-        fxCtx.save();
         for (let i = fxParticles.length - 1; i >= 0; i--) {
           const p = fxParticles[i];
-          fxCtx.fillStyle = `rgba(${p.r},${p.g},${p.b},${(p.life / p.maxLife).toFixed(3)})`;
+          fxCtx.globalAlpha = p.life / p.maxLife;
+          fxCtx.fillStyle = p.color;
           fxCtx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
           p.x += p.vx; p.y += p.vy;
           if (!zeroG) p.vy += 0.08;
@@ -6031,7 +6254,124 @@ window.DorvimEngine = (function () {
           p.life--;
           if (p.life <= 0) { fxParticles[i] = fxParticles[fxParticles.length - 1]; fxParticles.pop(); }
         }
-        fxCtx.restore();
+        fxCtx.globalAlpha = 1;
+      }
+    }
+
+    function drawNightSky(fw, fh) {
+      for (let s = 0; s < stars.length; s++) {
+        const st = stars[s];
+        if (gridId[st.gy * w + st.gx] !== 0) continue;
+        const twk = 0.25 + 0.62 * (0.5 + 0.5 * Math.sin(tickCount * st.speed + st.phase));
+        fxCtx.globalAlpha = twk;
+        fxCtx.fillStyle = st.warm ? 'rgb(250, 232, 182)' : 'rgb(202, 224, 252)';
+        const sz = st.big ? 3 : 2;
+        fxCtx.fillRect(st.gx * cellSize, st.gy * cellSize, sz, sz);
+      }
+      fxCtx.globalAlpha = 1;
+      if (!shootingStar && rand() < 0.004) {
+        shootingStar = { x: rand() * fw * 0.7 + fw * 0.1, y: rand() * fh * 0.28 + 10, vx: 5 + rand() * 4, vy: 1.5 + rand() * 2, life: 24 };
+      }
+      if (shootingStar) {
+        const ss = shootingStar;
+        fxCtx.strokeStyle = `rgba(252, 244, 218, ${(ss.life / 24 * 0.85).toFixed(2)})`;
+        fxCtx.lineWidth = 1.6;
+        fxCtx.beginPath(); fxCtx.moveTo(ss.x, ss.y); fxCtx.lineTo(ss.x - ss.vx * 4, ss.y - ss.vy * 4); fxCtx.stroke();
+        ss.x += ss.vx; ss.y += ss.vy; ss.life--;
+        if (ss.life <= 0) shootingStar = null;
+      }
+      const mx = Math.floor(w * 0.12), my = Math.floor(h * 0.14);
+      if (mx < w && my < h && gridId[my * w + mx] === 0) {
+        const px = mx * cellSize, py = my * cellSize;
+        fxCtx.fillStyle = 'rgba(246, 232, 192, 0.15)';
+        fxCtx.beginPath(); fxCtx.arc(px, py, 26, 0, Math.PI * 2); fxCtx.fill();
+        fxCtx.fillStyle = 'rgba(250, 236, 196, 0.9)';
+        fxCtx.beginPath(); fxCtx.arc(px, py, 11, 0, Math.PI * 2); fxCtx.fill();
+        fxCtx.fillStyle = '#070a14';
+        fxCtx.beginPath(); fxCtx.arc(px + 5, py - 3, 10, 0, Math.PI * 2); fxCtx.fill();
+      }
+    }
+
+    function drawShockwaves(sx, sy) {
+      const seg = (Math.PI * 2) / SHOCK_SECTORS;
+      for (let n = 0; n < shockwaves.length; n++) {
+        const sw = shockwaves[n];
+        const progress = sw.curR / sw.maxR;
+        const fade = Math.pow(Math.max(0, 1 - progress), 1.3);
+        if (fade < 0.03) continue;
+        const cx = sw.cx * sx, cy = sw.cy * sy, rad = sw.curR * sx;
+        fxCtx.beginPath();
+        let open = false;
+        for (let s = 0; s < SHOCK_SECTORS; s++) {
+          if (sw.sectors[s] < 0.1) { open = false; continue; }
+          const a0 = s * seg;
+          if (!open) { fxCtx.moveTo(cx + Math.cos(a0) * rad, cy + Math.sin(a0) * rad); open = true; }
+          fxCtx.arc(cx, cy, rad, a0, a0 + seg);
+        }
+        fxCtx.globalAlpha = fade * 0.22;
+        fxCtx.strokeStyle = `rgb(${sw.color[0]},${sw.color[1]},${sw.color[2]})`;
+        fxCtx.lineWidth = (2 + sw.power * 0.16) * sx * (1 - progress * 0.5);
+        fxCtx.stroke();
+        fxCtx.globalAlpha = fade * 0.6;
+        fxCtx.strokeStyle = '#fffaf0';
+        fxCtx.lineWidth = 1.4;
+        fxCtx.stroke();
+      }
+      fxCtx.globalAlpha = 1;
+    }
+
+    function drawPuffs(sx, sy) {
+      if (!smokeSprite) return;
+      for (let i = 0; i < puffs.length; i++) {
+        const p = puffs[i];
+        if (p.age <= 0) continue;
+        const u = p.age / p.life;
+        fxCtx.globalAlpha = 0.78 * Math.min(1, p.age / 8) * (1 - u * u);
+        const d = p.r * 2 * sx;
+        fxCtx.drawImage(smokeSprite, p.x * sx - d / 2, p.y * sy - d / 2, d, d);
+      }
+      fxCtx.globalAlpha = 1;
+    }
+
+    function drawFireballs(sx, sy) {
+      if (!fireSprite || fireballs.length === 0) return;
+      fxCtx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < fireballs.length; i++) {
+        const f = fireballs[i];
+        const u = f.age / f.life;
+        const grow = 1 - (1 - u) * (1 - u) * (1 - u);
+        const size = f.r * (1.0 + grow * 1.35);
+        fxCtx.globalAlpha = u < 0.45 ? 1 : Math.max(0, (1 - u) / 0.55);
+        const rise = u * u * f.r * 0.55;
+        const sprite = f.nuclear ? nukeSprite : fireSprite;
+        for (let k = 0; k < f.lobes.length; k++) {
+          const l = f.lobes[k];
+          const d = size * l.s * 1.25 * sx;
+          const px = (f.x + l.x * size * 0.7) * sx;
+          const py = (f.y + l.y * size * 0.7 - rise) * sy;
+          fxCtx.drawImage(sprite, px - d / 2, py - d / 2, d, d);
+        }
+      }
+      fxCtx.globalAlpha = 1;
+      fxCtx.globalCompositeOperation = 'source-over';
+    }
+
+    function drawGrab(sx, sy) {
+      const cx = grabX * sx, cy = grabY * sy;
+      const pr = Math.max(12, grabRadius * sx);
+      fxCtx.strokeStyle = 'rgba(108, 232, 214, 0.24)';
+      fxCtx.lineWidth = 1.5;
+      fxCtx.beginPath(); fxCtx.arc(cx, cy, pr * 2.0, 0, Math.PI * 2); fxCtx.stroke();
+      for (let i = 0; i < grabHeld.length; i++) {
+        const c = grabHeld[i];
+        fxCtx.fillStyle = cssColor((c.id << 3) | (c.pal & 7));
+        fxCtx.fillRect((grabX + c.dx) * sx, (grabY + c.dy) * sy, sx + 0.5, sy + 0.5);
+      }
+      fxCtx.strokeStyle = 'rgba(128, 240, 224, 0.88)';
+      fxCtx.lineWidth = 2;
+      for (let a = 0; a < 4; a++) {
+        const startA = grabPulse * 0.5 + a * (Math.PI * 0.5);
+        fxCtx.beginPath(); fxCtx.arc(cx, cy, pr + 4, startA, startA + 0.65); fxCtx.stroke();
       }
     }
 
@@ -6197,6 +6537,7 @@ window.DorvimEngine = (function () {
       getHeight: () => h,
       getCellId: (x, y) => inBounds(x, y) ? gridId[y * w + x] : 0,
       getCellTemp: (x, y) => inBounds(x, y) ? gridTemp[y * w + x] : AMBIENT_TEMP,
+      getCellShade: (x, y) => inBounds(x, y) ? gridVar[y * w + x] : 0,
       getCellOxidation,
       getCellPressure,
       getCellVx: (x, y) => inBounds(x, y) ? gridVx[y * w + x] : 0,
@@ -6205,7 +6546,8 @@ window.DorvimEngine = (function () {
       getShockwaveCount: () => shockwaves.length,
       getFlyingCount: () => flyingCells.length,
       getGrabHeldCount: () => grabHeld.length,
-      getPerfInfo: () => ({ awakeChunks: lastAwakeChunks, totalChunks: cTotal, w, h, cellSize }),
+      getPerfInfo: () => ({ awakeChunks: lastAwakeChunks, totalChunks: cTotal, chunksDrawn: lastChunksDrawn,
+        blasts: blastsThisTick, fireballs: fireballs.length, puffs: puffs.length, w, h, cellSize }),
       countParticles,
       setOnDiscover: (cb) => { onDiscoverCallback = cb; },
       resetDiscoveredSeen: () => { discoveredSeen.fill(0); },
