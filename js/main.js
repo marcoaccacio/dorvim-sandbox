@@ -29,11 +29,15 @@
   const ui = UIMod.createUI(engine);
   window.dorvim = { engine, ui }; // handy for the browser console and tests
 
-  if (qWorld && window.DorvimDioramas) {
-    window.DorvimDioramas.load(engine, qWorld);
-    ui.dismissWelcomeHint();
+  // Open on a small playground; ?world=blank starts with an empty canvas.
+  if (window.DorvimDioramas) {
+    window.DorvimDioramas.load(engine, qWorld || 'backyard');
+    if (qWorld) ui.dismissWelcomeHint();
     if (qWorld === 'campfire' && !qView) engine.setViewMode(2);
     for (let k = 0; k < 56; k++) engine.step();
+  }
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    engine.setScreenShake(false);
   }
   if (qView === 'thermal') engine.setViewMode(1);
   else if (qView === 'night') engine.setViewMode(2);

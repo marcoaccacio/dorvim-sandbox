@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Dorvim Sandbox — 13 Handcrafted Playable Dioramas
+   Dorvim Sandbox — Handcrafted Playable Dioramas
    Includes Hydroelectric Dam, Chemistry Lab, Living Terrarium & Nuclear Plant
    ========================================================================== */
 
@@ -8,6 +8,7 @@ window.DorvimDioramas = (function () {
   const ID = E.ID;
 
   const LIST = [
+    { id: 'backyard',  i18n: 'diorama_backyard',  colors: ['#69a85d', '#3496d8', '#d8b578'] },
     { id: 'blank',     i18n: 'diorama_blank',     colors: ['#161518', '#222026', '#161518'] },
     { id: 'hydro',     i18n: 'diorama_hydro',     colors: ['#3496d8', '#84a87c', '#9a9e9a'] },
     { id: 'chemlab',   i18n: 'diorama_chemlab',   colors: ['#94e244', '#f4f6f8', '#5ec8e8'] },
@@ -990,9 +991,75 @@ window.DorvimDioramas = (function () {
     drawCloud(eng, w * 0.74, h * 0.16, 15, 4, ID.cloud);
   }
 
+  // The opening scene: a pond to pour into, sand to dig, a cabin to burn and
+  // a fuse waiting for someone to put fire on its loose end.
+  function buildBackyard(eng) {
+    const w = eng.getWidth(), h = eng.getHeight();
+    const groundY = Math.floor(h * 0.78);
+    const at = f => Math.floor(w * f);
+
+    fillRect(eng, 0, h - 4, w - 1, h - 1, ID.rock);
+    fillRect(eng, 0, groundY, w - 1, h - 5, ID.dirt);
+    fillRect(eng, 0, groundY - 1, w - 1, groundY - 1, ID.grass);
+
+    // Pond, lined with rock so it holds its water.
+    const pondL = at(0.20), pondR = at(0.42);
+    const depth = Math.max(8, Math.floor(h * 0.12));
+    const bedY = Math.min(h - 6, groundY + depth);
+    fillRect(eng, pondL - 2, groundY - 1, pondR + 2, bedY + 1, ID.rock);
+    fillRect(eng, pondL, groundY - 1, pondR, bedY, 0);
+    fillRect(eng, pondL, groundY, pondR, bedY, ID.water);
+    fillRect(eng, pondL, bedY, pondR, bedY, ID.sand);
+    eng.setCell(at(0.26), groundY - 1, ID.lily_pad);
+    eng.setCell(at(0.35), groundY - 1, ID.lily_pad);
+    eng.setCell(at(0.31), bedY - 2, ID.fish);
+
+    // Sand heap, kept clear of the pond on narrow screens.
+    const heapX = at(0.09);
+    const heapH = Math.max(5, Math.min(Math.floor(h * 0.11), pondL - 4 - heapX));
+    for (let k = 0; k < heapH; k++) {
+      const half = heapH - k;
+      fillRect(eng, heapX - half, groundY - 2 - k, heapX + half, groundY - 2 - k, ID.sand, true);
+    }
+
+    // Cabin.
+    const cabL = at(0.52), cabR = Math.max(cabL + 12, at(0.64));
+    const wallTop = groundY - Math.max(10, Math.floor(h * 0.14));
+    fillRect(eng, cabL, wallTop, cabL + 1, groundY - 2, ID.wood);
+    fillRect(eng, cabR - 1, wallTop, cabR, groundY - 2, ID.wood);
+    fillRect(eng, cabL, groundY - 2, cabR, groundY - 2, ID.wood);
+    const mid = (cabL + cabR) >> 1;
+    for (let k = 0; k <= (cabR - cabL) / 2 + 2; k++) {
+      const half = Math.floor((cabR - cabL) / 2) + 2 - k;
+      if (half < 0) break;
+      fillRect(eng, mid - half, wallTop - 1 - k, mid - Math.max(0, half - 1), wallTop - 1 - k, ID.brick);
+      fillRect(eng, mid + Math.max(0, half - 1), wallTop - 1 - k, mid + half, wallTop - 1 - k, ID.brick);
+    }
+
+    // Window and chimney.
+    const winY = wallTop + 3;
+    fillRect(eng, cabR - 1, winY, cabR, winY + 3, ID.glass);
+    const roofH = Math.floor((cabR - cabL) / 2) + 2;
+    fillRect(eng, cabR - 5, wallTop - roofH, cabR - 4, wallTop - 5, ID.brick, true);
+
+    // TNT crate on the right, fed by a fuse that ends in the open.
+    const tntL = at(0.84), tntR = tntL + Math.max(3, Math.floor(w * 0.025));
+    fillRect(eng, tntL, groundY - 5, tntR, groundY - 2, ID.tnt);
+    fillRect(eng, at(0.70), groundY - 2, tntL - 1, groundY - 2, ID.fuse);
+
+    // Trees only where there is room for them.
+    if (w >= 200) drawTree(eng, at(0.47), groundY - 2, Math.max(10, Math.floor(h * 0.17)));
+    drawPine(eng, at(0.95), groundY - 2, Math.max(8, Math.floor(h * 0.16)));
+    eng.setCell(at(0.33), Math.floor(h * 0.30), ID.bird);
+    eng.setCell(at(0.76), Math.floor(h * 0.48), ID.butterfly);
+    for (const f of [0.15, 0.17, 0.45, 0.68, 0.90]) eng.setCell(at(f), groundY - 2, ID.flower);
+    eng.setCell(at(0.57), groundY - 3, ID.rabbit);
+  }
+
   function load(eng, dioramaId) {
     eng.clear();
     switch (dioramaId) {
+      case 'backyard':  buildBackyard(eng); break;
       case 'hydro':     buildHydroDam(eng); break;
       case 'chemlab':   buildChemLab(eng); break;
       case 'terrarium': buildTerrarium(eng); break;

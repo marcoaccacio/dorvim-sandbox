@@ -493,6 +493,7 @@ window.DorvimEngine = (function () {
 
     // Juice FX, Propagating Shockwaves, Ballistic Flying Cells
     let shakeMag = 0;
+    let shakeScale = 1;
     let flashAlpha = 0;
     let flashColor = '255,248,224';
     const fxParticles = [];
@@ -6706,8 +6707,8 @@ window.DorvimEngine = (function () {
       const fh = fxCanvas.height;
 
       if (shakeMag > 0.12) {
-        const sx = (rand() - 0.5) * shakeMag * 1.4;
-        const sy = (rand() - 0.5) * shakeMag * 1.4;
+        const sx = (rand() - 0.5) * shakeMag * 1.4 * shakeScale;
+        const sy = (rand() - 0.5) * shakeMag * 1.4 * shakeScale;
         const tf = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
         simCanvas.style.transform = tf;
         fxCanvas.style.transform = tf;
@@ -7154,6 +7155,7 @@ window.DorvimEngine = (function () {
         blasts: blastsThisTick, fireballs: fireballs.length, puffs: puffs.length, w, h, cellSize }),
       countParticles,
       setOnDiscover: (cb) => { onDiscoverCallback = cb; },
+      setScreenShake: (on) => { shakeScale = on ? 1 : 0; },
       resetDiscoveredSeen: () => { discoveredSeen.fill(0); },
       isPaused: () => paused,
       setPaused: (v) => { paused = !!v; },

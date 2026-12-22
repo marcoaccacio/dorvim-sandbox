@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Dorvim Sandbox</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -41,11 +41,11 @@
       </div>
 
       <!-- Top-Right Tactile Studio Controls -->
-      <div class="hud-top-right">
+      <div id="hud-top-right" class="hud-top-right">
         <div class="ctrl-group">
           <button id="btn-pause" class="key-btn" type="button" data-tip="tip_pause" aria-label="Pause"></button>
-          <button id="btn-step" class="key-btn" type="button" data-tip="tip_step" aria-label="Step"></button>
-          <button id="btn-speed" class="key-btn mono-btn" type="button" data-tip="tip_speed">1x</button>
+          <button id="btn-step" class="key-btn extra" type="button" data-tip="tip_step" aria-label="Step"></button>
+          <button id="btn-speed" class="key-btn mono-btn extra" type="button" data-tip="tip_speed">1x</button>
           <button id="btn-undo" class="key-btn" type="button" data-tip="tip_undo" aria-label="Undo"></button>
           <button id="btn-clear" class="key-btn danger-btn" type="button" data-tip="tip_clear" aria-label="Clear"></button>
         </div>
@@ -59,11 +59,13 @@
             <span class="btn-ico" id="ico-almanac"></span>
             <span class="btn-txt mono-txt" id="txt-almanac">0/45</span>
           </button>
-          <button id="btn-view" class="key-btn" type="button" data-tip="tip_view" aria-label="View Mode"></button>
-          <button id="btn-gravity" class="key-btn" type="button" data-tip="tip_gravity" aria-label="Zero Gravity"></button>
+          <button id="btn-view" class="key-btn extra" type="button" data-tip="tip_view" aria-label="View Mode"></button>
+          <button id="btn-gravity" class="key-btn extra" type="button" data-tip="tip_gravity" aria-label="Zero Gravity"></button>
         </div>
 
-        <div class="ctrl-group">
+        <button id="btn-more" class="key-btn more-btn" type="button" aria-label="Mais opções" aria-expanded="false"></button>
+
+        <div class="ctrl-group extra">
           <button id="btn-bloom" class="key-btn" type="button" data-tip="tip_bloom" aria-label="Toggle Glow"></button>
           <button id="btn-saves" class="key-btn" type="button" data-tip="tip_saves" aria-label="Save / Load"></button>
           <button id="btn-photo" class="key-btn" type="button" data-tip="tip_photo" aria-label="Screenshot"></button>
@@ -114,11 +116,11 @@
       <!-- Row 1: 11 Categories + Search -->
       <div class="deck-row deck-top">
         <nav id="category-tabs" class="category-tabs" aria-label="Categories"></nav>
-        <div class="search-box">
+        <label class="search-box">
           <span class="search-ico" id="ico-search"></span>
           <input id="search-input" class="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="...">
           <button id="search-clear" class="search-clear hidden" type="button" aria-label="Clear search">&times;</button>
-        </div>
+        </label>
       </div>
 
       <!-- Row 2: Tools + Brush + Replace/Mirror + Active Element & Hint + Recents -->

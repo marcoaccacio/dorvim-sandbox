@@ -37,6 +37,7 @@ window.DorvimUI = (function () {
     soundOff:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M21 9l-6 6M15 9l6 6"/></svg>',
     eyeOff:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.8 5.2A10.2 10.2 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-3.3 4.3"/><path d="M6.3 6.3C4.1 8 2.5 12 2.5 12s3.5 7 9.5 7c1.6 0 3-.4 4.2-1"/></svg>',
     eyeOn:       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+    more:        '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/></svg>',
     search:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>',
 
     shapeCircle: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="6.5"/></svg>',
@@ -69,6 +70,92 @@ window.DorvimUI = (function () {
 
   const TOOLS = ['brush', 'erase', 'grab', 'pick', 'wind', 'heat', 'cool', 'mix', 'shock', 'fill'];
   const SHAPES = ['circle', 'square', 'spray'];
+
+  // Little pixel samples of each material. The outline tells the state of
+  // matter: liquids have a surface, powders heap up, gases puff, solids fill.
+  const SAMPLE = 12;
+  const sampleCache = new Map();
+
+  function paintSample(g, el) {
+    const S = E.STATE;
+    const colors = el.palette || [el.color];
+    const vary = el.varAmt != null ? el.varAmt : 10;
+    let seed = (el.id + 7) * 2654435761 >>> 0;
+    const rnd = () => {
+      seed ^= seed << 13; seed >>>= 0;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5; seed >>>= 0;
+      return seed / 4294967296;
+    };
+    const dot = (x, y, shade, alpha) => {
+      const c = colors[colors.length > 1 ? (rnd() * colors.length) | 0 : 0];
+      const d = (rnd() - 0.5) * vary * 2 + shade;
+      const ch = v => Math.max(0, Math.min(255, Math.round(v + d)));
+      g.fillStyle = 'rgba(' + ch(c[0]) + ',' + ch(c[1]) + ',' + ch(c[2]) + ',' + (alpha == null ? 1 : alpha) + ')';
+      g.fillRect(x, y, 1, 1);
+    };
+
+    if (el.id === 0) {
+      for (let y = 0; y < SAMPLE; y++) {
+        for (let x = 0; x < SAMPLE; x++) {
+          g.fillStyle = ((x >> 2) + (y >> 2)) & 1 ? '#3a4060' : '#262b44';
+          g.fillRect(x, y, 1, 1);
+        }
+      }
+      return;
+    }
+
+    for (let y = 0; y < SAMPLE; y++) {
+      for (let x = 0; x < SAMPLE; x++) {
+        if (el.state === S.LIQUID) {
+          const surface = 2 + (((x + 1) % 6) < 3 ? 0 : 1);
+          if (y >= surface) dot(x, y, y === surface ? 48 : 16 - y * 4);
+        } else if (el.state === S.POWDER) {
+          const half = Math.min(6, (y - 1) * 0.66);
+          if (y >= 2 && Math.abs(x - 5.5) <= half) dot(x, y, Math.abs(x - 5.5) > half - 1 && x < 6 ? 26 : 0);
+        } else if (el.state === S.GAS) {
+          const a = Math.max(0, 1 - Math.hypot(x - 4, y - 7) / 4);
+          const b = Math.max(0, 1 - Math.hypot(x - 8, y - 4.5) / 3.6);
+          const puff = Math.max(a, b);
+          if (puff > 0.05) dot(x, y, 0, Math.min(1, 0.45 + puff));
+        } else if (el.state === S.ENERGY) {
+          const d = Math.hypot(x - 5.5, y - 5.5);
+          if (d < 2.6) dot(x, y, 55);
+          else if (d < 5.8 && rnd() < 0.42 - (d - 2.6) * 0.07) dot(x, y, 0);
+        } else if (el.state === S.CREATURE) {
+          const body = y >= 4 && y <= 9 && x >= 2 && x <= 9 && !(y === 4 && (x === 2 || x === 9));
+          const legs = y === 10 && (x === 3 || x === 8);
+          if (body || legs) dot(x, y, 0);
+          if (y === 6 && (x === 6 || x === 8)) { g.fillStyle = '#0b0d18'; g.fillRect(x, y, 1, 1); }
+        } else {
+          let shade = y < 2 ? 22 : (y > 9 ? -24 : 0);
+          if (el.pattern === 'brick' && (y % 4 === 3 || (x + ((y >> 2) % 2) * 3) % 6 === 0)) shade -= 38;
+          else if (el.pattern === 'metal' && (x + y) % 9 < 2) shade += 34;
+          dot(x, y, shade);
+        }
+      }
+    }
+  }
+
+  function sampleUrl(el) {
+    let url = sampleCache.get(el.id);
+    if (url !== undefined) return url;
+    url = '';
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = SAMPLE;
+    const g = cv.getContext('2d');
+    if (g) {
+      paintSample(g, el);
+      url = 'url(' + cv.toDataURL() + ')';
+    }
+    sampleCache.set(el.id, url);
+    return url;
+  }
+
+  function applySample(node, el) {
+    node.style.backgroundImage = sampleUrl(el);
+    node.style.backgroundColor = '';
+  }
 
   function createUI(engine) {
     const state = {
@@ -137,6 +224,8 @@ window.DorvimUI = (function () {
     const btnSound = document.getElementById('btn-sound');
     const btnLang = document.getElementById('btn-lang');
     const btnHideHud = document.getElementById('btn-hide-hud');
+    const btnMore = document.getElementById('btn-more');
+    const hudRight = document.getElementById('hud-top-right');
     const btnShowHud = document.getElementById('btn-show-hud');
 
     const popoverDioramas = document.getElementById('popover-dioramas');
@@ -171,6 +260,7 @@ window.DorvimUI = (function () {
     const elementPalette = document.getElementById('element-palette');
 
     let toastTimer = null;
+    let paletteKey = '';
 
     function loadDiscovered() {
       try {
@@ -374,7 +464,8 @@ window.DorvimUI = (function () {
         btn.type = 'button';
         const isSel = id === state.activeElemId && (state.activeTool === 'brush' || state.activeTool === 'fill');
         btn.className = 'recent-dot-btn' + (isSel ? ' active' : '');
-        btn.style.background = E.getSwatchCss(el);
+        applySample(btn, el);
+        btn.setAttribute('aria-label', I18n.elemName(el.key));
         btn.setAttribute('data-tip', 'recent');
         btn.setAttribute('data-tip-text', I18n.elemName(el.key));
         btn.addEventListener('click', () => selectElement(id, 3));
@@ -388,7 +479,8 @@ window.DorvimUI = (function () {
     // -----------------------------------------------------------------------
     function updateActiveBadge() {
       if (state.activeTool !== 'brush' && state.activeTool !== 'fill') {
-        activeSwatch.style.background =
+        activeSwatch.style.backgroundImage = 'none';
+        activeSwatch.style.backgroundColor =
           state.activeTool === 'grab' ? '#48cfb8' :
           state.activeTool === 'heat' ? '#f28a44' :
           state.activeTool === 'cool' ? '#6cc8f0' :
@@ -402,7 +494,7 @@ window.DorvimUI = (function () {
       }
       const el = E.list[state.activeElemId];
       if (!el) return;
-      activeSwatch.style.background = E.getSwatchCss(el);
+      applySample(activeSwatch, el);
       activeName.textContent = I18n.elemName(el.key);
       activeState.textContent = I18n.t('state_' + el.state);
       const hint = I18n.elemHint(el.key);
@@ -461,6 +553,7 @@ window.DorvimUI = (function () {
       btnSaves.innerHTML = ICONS.save;
       btnPhoto.innerHTML = ICONS.photo;
       btnHideHud.innerHTML = ICONS.eyeOff;
+      btnMore.innerHTML = ICONS.more;
       btnShowHud.innerHTML = ICONS.eyeOn;
       icoSearch.innerHTML = ICONS.search;
 
@@ -498,6 +591,7 @@ window.DorvimUI = (function () {
     }
 
     function buildCategoryTabs() {
+      const keepScroll = categoryTabs.scrollLeft;
       categoryTabs.innerHTML = '';
       E.CATEGORIES.forEach((cat, idx) => {
         const btn = document.createElement('button');
@@ -523,9 +617,11 @@ window.DorvimUI = (function () {
         });
         categoryTabs.appendChild(btn);
       });
+      categoryTabs.scrollLeft = keepScroll;
     }
 
     function buildToolStrip() {
+      const keepScroll = toolStrip.scrollLeft;
       toolStrip.innerHTML = '';
       TOOLS.forEach(tool => {
         const btn = document.createElement('button');
@@ -548,11 +644,16 @@ window.DorvimUI = (function () {
         });
         toolStrip.appendChild(btn);
       });
+      toolStrip.scrollLeft = keepScroll;
     }
 
     function buildElementPalette() {
-      elementPalette.innerHTML = '';
       const q = state.searchQuery.trim();
+      const viewKey = q ? 'q:' + q : state.activeCat;
+      const keepTop = viewKey === paletteKey ? elementPalette.scrollTop : 0;
+      const keepLeft = viewKey === paletteKey ? elementPalette.scrollLeft : 0;
+      paletteKey = viewKey;
+      elementPalette.innerHTML = '';
       const items = q
         ? E.getSearchable().filter(el => I18n.matchesSearch(el.key, q))
         : E.getByCategory(state.activeCat);
@@ -570,15 +671,15 @@ window.DorvimUI = (function () {
         const chip = document.createElement('button');
         chip.type = 'button';
         const isSel = el.id === state.activeElemId && (state.activeTool === 'brush' || state.activeTool === 'fill');
-        const rgb = E.getBaseRgb(el);
         chip.className = 'elem-chip' + (isSel ? ' selected' : '');
-        chip.style.setProperty('--el-col', `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+        chip.setAttribute('role', 'option');
+        chip.setAttribute('aria-selected', isSel ? 'true' : 'false');
         const hint = I18n.elemHint(el.key);
         if (hint) chip.title = hint;
 
         const swatch = document.createElement('span');
         swatch.className = 'elem-swatch';
-        swatch.style.background = E.getSwatchCss(el);
+        applySample(swatch, el);
         const label = document.createElement('span');
         label.textContent = I18n.elemName(el.key);
         chip.appendChild(swatch);
@@ -588,6 +689,8 @@ window.DorvimUI = (function () {
         frag.appendChild(chip);
       });
       elementPalette.appendChild(frag);
+      elementPalette.scrollTop = keepTop;
+      elementPalette.scrollLeft = keepLeft;
     }
 
     function buildDioramaCards() {
@@ -741,7 +844,8 @@ window.DorvimUI = (function () {
 
       const activeEl = E.list[state.activeElemId];
       if ((effectiveTool === 'brush' || effectiveTool === 'fill') && activeEl) {
-        cursorPip.style.background = E.getSwatchCss(activeEl);
+        const rgb = E.getBaseRgb(activeEl);
+        cursorPip.style.background = 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
       } else {
         cursorPip.style.background = '';
       }
@@ -1021,6 +1125,13 @@ window.DorvimUI = (function () {
     });
 
     btnSound.addEventListener('click', () => { Audio.toggleMute(); refreshToolbarState(); });
+    btnMore.addEventListener('click', () => {
+      const open = hudRight.classList.toggle('more-open');
+      btnMore.classList.toggle('active', open);
+      btnMore.setAttribute('aria-expanded', open ? 'true' : 'false');
+      closePopovers();
+      Audio.playClick(1.05);
+    });
     btnLang.addEventListener('click', () => { Audio.playClick(1.05); I18n.setLang(I18n.getLang() === 'pt' ? 'en' : 'pt'); refreshIconsAndLabels(); });
 
     function toggleHud() {
