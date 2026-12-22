@@ -23,8 +23,8 @@ window.DorvimEngine = (function () {
   // Two levels of quality. 'lite' is for weak computers: about half the cells,
   // no glow, fewer flying bits and a smaller effects layer.
   const QUALITY = {
-    full: { maxCells: 74000, fxPx: 2, glow: true, flying: 680, ejecta: 520, puffs: 90, particles: 280 },
-    lite: { maxCells: 36000, fxPx: 1, glow: false, flying: 320, ejecta: 220, puffs: 36, particles: 110 }
+    full: { maxCells: 74000, fxPx: 2, glow: true, flying: 680, ejecta: 520, puffs: 90, particles: 280, shock: 320 },
+    lite: { maxCells: 36000, fxPx: 1, glow: false, flying: 320, ejecta: 220, puffs: 36, particles: 110, shock: 180 }
   };
   const SLOW_STEP_MS = 6;    // a step during play
   const SLOW_BENCH_MS = 13;  // a step of the cold startup test (about 5 ms on a desktop)
@@ -1141,6 +1141,11 @@ window.DorvimEngine = (function () {
       return true;
     }
 
+    // Ask before lifting a cell off the grid: if the air is full it would be lost.
+    function airRoom() {
+      return flyingCells.length < wanted.flying;
+    }
+
     function depositCellNear(gx, gy, fc) {
       const cx = Math.max(0, Math.min(w - 1, gx));
       const cy = Math.max(0, Math.min(h - 1, gy));
@@ -1177,6 +1182,11 @@ window.DorvimEngine = (function () {
         if (elState[gridId[my * w + mx]] === STATE.SOLID) continue;
         if (tryPlace(cx + DX4[k] * 2, cy + DY4[k] * 2)) return true;
       }
+      // Buried: come up in the same column rather than vanish, never through a solid.
+      for (let py = cy - 1; py >= 0; py--) {
+        if (tryPlace(cx, py)) return true;
+        if (elState[gridId[py * w + cx]] === STATE.SOLID) break;
+      }
       return false;
     }
 
@@ -1196,7 +1206,7 @@ window.DorvimEngine = (function () {
         fc.vy *= 0.993;
 
         const dist = Math.hypot(fc.vx, fc.vy);
-        const steps = Math.max(1, Math.min(6, Math.ceil(dist)));
+        const steps = Math.max(1, Math.min(10, Math.ceil(dist)));
         const sx = fc.vx / steps;
         const sy = fc.vy / steps;
         let hit = false;
@@ -1245,7 +1255,7 @@ window.DorvimEngine = (function () {
               break;
             }
             // Fast heavy chunk smashing fragile glass/ice!
-            if (dist > 2.4 && elDensity[fc.id] >= 1.8 && (hitId === ID.glass || hitId === ID.stained_glass || hitId === ID.ice)) {
+            if (dist > 2.4 && elDensity[fc.id] >= 1.8 && (hitId === ID.glass || hitId === ID.stained_glass || hitId === ID.ice) && airRoom()) {
               const shId = elShatterId[hitId] || ID.sand;
               clearCell(ix, iy);
               spawnFlyingCell(ix, iy, fc.vx * 0.6 + (rand() - 0.5) * 1.4, fc.vy * 0.6 - 0.5, shId, 22, 0, 0, 0, 0);
@@ -1326,14 +1336,17 @@ window.DorvimEngine = (function () {
     function spawnShockwave(cx, cy, power, opts) {
       opts = opts || {};
       if (shockwaves.length >= 12) shockwaves.shift();
-      const maxR = Math.min(Math.max(w, h) * 0.85, Math.round(power * 3.2 + 8));
+      // Gas pops and gunpowder stay local; real explosives (about 13 and up) carry far.
+      const big = Math.max(0, Math.min(1, (power - 10) / 3));
+      const maxR = Math.min(Math.max(w, h) * 0.9, Math.round(power * (3.2 + 2.3 * big) + 8 + 6 * big));
       const sectors = new Float32Array(SHOCK_SECTORS);
       sectors.fill(1.0);
       shockwaves.push({
         cx, cy, power,
         curR: opts.startR != null ? opts.startR : Math.max(2, power * 0.35),
         maxR,
-        speed: 1.9 + power * 0.055,
+        crushR: power * 3.4 + 8,   // structures only break this close
+        speed: 4 + power * 0.08,
         sectors,
         color: opts.color || [255, 224, 172],
         nuclear: !!opts.nuclear,
@@ -1369,12 +1382,17 @@ window.DorvimEngine = (function () {
 
         const rMid = (prevR + sw.curR) * 0.5;
         const distNorm = rMid / sw.maxR;
-        const basePressure = sw.power * Math.pow(Math.max(0, 1 - distNorm), 1.32);
-        if (basePressure < 0.32) continue;
+        // Two pressures: the push carries far, the force that wrecks structures does not.
+        const push = sw.power * Math.pow(Math.max(0, 1 - distNorm), 1.2);
+        const crush = sw.power * 1.15 * Math.pow(Math.max(0, 1 - rMid / sw.crushR), 1.32);
+        if (push < 0.32) continue;
 
-        const numSamples = Math.max(24, Math.min(240, Math.ceil(2 * Math.PI * rMid * 1.05)));
+        const numSamples = Math.max(24, Math.min(wanted.shock, Math.ceil(2 * Math.PI * rMid * 1.05)));
         const angleStep = (Math.PI * 2) / numSamples;
         const radSteps = Math.max(1, Math.ceil(sw.speed));
+        const tailR = rMid - sw.speed * 2.5;   // the suction that follows the front
+
+        pushFlyingCells(sw, prevR, push);
 
         for (let a = 0; a < numSamples; a++) {
           const ang = a * angleStep;
@@ -1382,8 +1400,9 @@ window.DorvimEngine = (function () {
           const secStrength = sw.sectors[sec];
           if (secStrength < 0.08) continue;
 
-          const pressure = basePressure * secStrength;
+          const pressure = push * secStrength;
           if (pressure < 0.32) continue;
+          const force = crush * secStrength;
 
           const cosA = Math.cos(ang);
           const sinA = Math.sin(ang);
@@ -1392,8 +1411,16 @@ window.DorvimEngine = (function () {
             const wxp = sw.cx + cosA * rMid;
             const wyp = sw.cy + sinA * rMid;
             if (wxp >= 0 && wxp < w && wyp >= 0 && wyp < h) {
-              const wImp = Math.min(5.5, pressure * 0.42);
+              const wImp = Math.min(7.5, pressure * 0.55);
               addWind(wxp, wyp, cosA * wImp, sinA * wImp, Math.max(4, sw.power * 0.45), true);
+            }
+            if (tailR > 4 && (a & 7) === 0) {
+              const txp = sw.cx + cosA * tailR;
+              const typ = sw.cy + sinA * tailR;
+              if (txp >= 0 && txp < w && typ >= 0 && typ < h) {
+                const back = Math.min(3, pressure * 0.22);
+                addWind(txp, typ, -cosA * back, -sinA * back, 4, true);
+              }
             }
           }
 
@@ -1411,10 +1438,10 @@ window.DorvimEngine = (function () {
 
             // Sympathetic chain detonation!
             if (
-              (cid === ID.nitro && pressure > 1.4) ||
+              (cid === ID.nitro && force > 1.4) ||
               ((cid === ID.tnt || cid === ID.bomb || cid === ID.c4 || cid === ID.landmine ||
-                cid === ID.thermobaric || cid === ID.cluster_bomb || cid === ID.nuke || cid === ID.flashbang || elFuse[cid]) && pressure > 4.2) ||
-              (cid === ID.gunpowder && pressure > 3.2)
+                cid === ID.thermobaric || cid === ID.cluster_bomb || cid === ID.nuke || cid === ID.flashbang || elFuse[cid]) && force > 4.2) ||
+              (cid === ID.gunpowder && force > 3.2)
             ) {
               gridTemp[idx] = 650;
               gridCharge[idx] = 4;
@@ -1427,18 +1454,20 @@ window.DorvimEngine = (function () {
               const resist = elBlastResist[cid];
               if (resist >= 0.5) sw.sectors[sec] *= Math.max(0.18, 1 - resist * 0.42);
 
+              // Window glass gives way to the far-reaching push.
+              const fragile = cid === ID.glass || cid === ID.stained_glass;
+              const load = fragile ? pressure : force;
               const thresh = resist * resist * 22.0 + 1.15;
-              if (resist < 0.99 && pressure > thresh) {
-                const excess = pressure - thresh;
+              if (resist < 0.99 && load > thresh) {
+                const excess = load - thresh;
                 const launchProb = Math.min(0.95, 0.28 + excess * 0.14);
                 if (rand() < launchProb) {
                   const debrisId = elShatterId[cid] || cid;
                   const spd = Math.min(6.2, 1.3 + excess * 0.36 + rand() * 0.8);
                   const tmp = gridTemp[idx] + (sw.heat ? sw.heat * 0.15 * (1 - distNorm) : 0);
                   const pal = gridPal[idx];
-                  clearCell(x, y);
-                  if (rand() < 0.65) {
-                    spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.7, sinA * spd - 0.6 - rand() * 0.7, debrisId, tmp, pal, 0, 0, 0);
+                  if (rand() < 0.65 && spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.7, sinA * spd - 0.6 - rand() * 0.7, debrisId, tmp, pal, 0, 0, 0)) {
+                    clearCell(x, y);
                   } else if (debrisId !== cid) {
                     setCell(x, y, debrisId);
                   }
@@ -1447,11 +1476,8 @@ window.DorvimEngine = (function () {
                 }
               } else if ((cid === ID.leaf || cid === ID.flower || cid === ID.vine || cid === ID.web || cid === ID.grass) && pressure > 1.2 && rand() < 0.42) {
                 const outId = cid === ID.leaf ? ID.petal : (cid === ID.web ? 0 : cid);
-                clearCell(x, y);
-                if (outId) {
-                  const spd = Math.min(4.2, 1.0 + pressure * 0.3);
-                  spawnFlyingCell(x, y, cosA * spd, sinA * spd - 0.6, outId, 22, 0, 0, 0, 0);
-                }
+                const spd = Math.min(4.2, 1.0 + pressure * 0.3);
+                if (!outId || spawnFlyingCell(x, y, cosA * spd, sinA * spd - 0.6, outId, 22, 0, 0, 0, 0)) clearCell(x, y);
                 gridUpdated[idx] = stepStamp;
               }
             } else if (st === STATE.LIQUID) {
@@ -1464,13 +1490,17 @@ window.DorvimEngine = (function () {
               }
               const dens = Math.max(0.65, elDensity[cid]);
               const imp = pressure / dens;
-              if (imp > 1.6 && rand() < Math.min(0.88, imp * 0.26)) {
-                const spd = Math.min(6.4, 1.1 + imp * 0.38 + rand() * 0.8);
-                const tmp = gridTemp[idx], pal = gridPal[idx], v = gridVar[idx];
-                clearCell(x, y);
-                spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.6, sinA * spd - 0.9 - imp * 0.16, cid, tmp, pal, v, 16, 0);
-                gridUpdated[idx] = stepStamp;
-              } else if (imp > 0.45) {
+              let thrown = false;
+              if (imp > 1.6 && isExposed(x, y, cosA, imp) && rand() < Math.min(0.88, imp * 0.26)) {
+                const spd = Math.min(6.8, 1.1 + imp * 0.45 + rand() * 0.8);
+                thrown = spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.6, sinA * spd - 0.9 - imp * 0.16,
+                  cid, gridTemp[idx], gridPal[idx], gridVar[idx], 16, 0);
+                if (thrown) {
+                  clearCell(x, y);
+                  gridUpdated[idx] = stepStamp;
+                }
+              }
+              if (!thrown && imp > 0.45) {
                 // Inject real hydrodynamic wave surge!
                 gridVx[idx] = Math.max(-7, Math.min(7, gridVx[idx] + Math.round(cosA * 4)));
                 if (elIsWaterLike[cid]) gridLife[idx] = 18;
@@ -1483,25 +1513,66 @@ window.DorvimEngine = (function () {
               const dens = Math.max(0.45, elDensity[cid]);
               const imp = pressure / dens;
               if (cid === ID.human_head) continue;
-              if (imp > 1.25 && rand() < Math.min(0.9, imp * 0.28)) {
-                const spd = Math.min(6.5, 1.2 + imp * 0.42 + rand() * 0.8);
+              // Loose material only leaves from a surface the wave can actually reach.
+              if (st === STATE.POWDER && !isExposed(x, y, cosA, imp)) continue;
+              if (y > 0 && gridId[idx - w] === 0 && rand() < 0.05) {
+                spawnFxParticle(x, y - 1, cosA * pressure * 0.3, -0.5 - rand(), 178, 152, 118, 14 + rand() * 14, 2.6);
+              }
+              let thrown = false;
+              if (imp > 1.0 && rand() < Math.min(0.9, imp * 0.3)) {
+                const spd = Math.min(6.8, 1.3 + imp * 0.5 + rand() * 0.8);
                 const tmp = gridTemp[idx], pal = gridPal[idx], v = gridVar[idx], meta = gridMeta[idx];
-                if (cid === ID.human && y > 0 && gridId[(y - 1) * w + x] === ID.human_head) clearCell(x, y - 1);
-                clearCell(x, y);
-                spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.7, sinA * spd - 0.85 - imp * 0.14, cid, tmp, pal, v, 0, meta);
-                gridUpdated[idx] = stepStamp;
-              } else if (imp > 0.45) {
+                thrown = spawnFlyingCell(x, y, cosA * spd + (rand() - 0.5) * 0.7, sinA * spd - 0.85 - imp * 0.14, cid, tmp, pal, v, 0, meta);
+                if (thrown) {
+                  if (cid === ID.human && y > 0 && gridId[idx - w] === ID.human_head) clearCell(x, y - 1);
+                  clearCell(x, y);
+                  gridUpdated[idx] = stepStamp;
+                }
+              }
+              if (!thrown && imp > 0.45) {
                 const tx = x + (cosA >= 0 ? 1 : -1);
                 const ty = y - (rand() < 0.45 ? 1 : 0);
                 if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(idx, ty * w + tx, x, y, tx, ty);
               }
             } else if (st === STATE.GAS || st === STATE.ENERGY) {
-              const tx = x + Math.round(cosA * 2);
-              const ty = y + Math.round(sinA * 2);
+              const tx = x + Math.round(cosA * 3);
+              const ty = y + Math.round(sinA * 3);
               if (inBounds(tx, ty) && gridId[ty * w + tx] === 0) moveCell(idx, ty * w + tx, x, y, tx, ty);
             }
           }
         }
+      }
+    }
+
+    // Is there open air above, or on the side facing the blast, within reach of this pressure?
+    function isExposed(x, y, cosA, imp) {
+      const depth = imp > 3 ? 3 : (imp > 1.8 ? 2 : 1);
+      const side = cosA > 0.35 ? -1 : (cosA < -0.35 ? 1 : 0);
+      for (let k = 1; k <= depth; k++) {
+        if (y - k >= 0 && isOpen((y - k) * w + x)) return true;
+        if (side !== 0 && x + side * k >= 0 && x + side * k < w && isOpen(y * w + x + side * k)) return true;
+      }
+      return false;
+    }
+
+    // A cell the wave has just emptied does not count, or it would dig through the whole pile.
+    function isOpen(idx) {
+      if (gridUpdated[idx] === stepStamp) return false;
+      const id = gridId[idx];
+      return id === 0 || elState[id] === STATE.GAS || elState[id] === STATE.ENERGY;
+    }
+
+    // Debris already in the air gets caught by the front too.
+    function pushFlyingCells(sw, prevR, push) {
+      const inner = Math.max(0, prevR - 1);
+      for (let i = 0; i < flyingCells.length; i++) {
+        const fc = flyingCells[i];
+        const dx = fc.x - sw.cx, dy = fc.y - sw.cy;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < inner || d >= sw.curR || d < 1) continue;
+        const kick = Math.min(1.8, push * 0.14);
+        fc.vx += (dx / d) * kick;
+        fc.vy += (dy / d) * kick;
       }
     }
 
@@ -1540,7 +1611,7 @@ window.DorvimEngine = (function () {
       const pureShock = !!opts.pureShock;
       const fireId = opts.fireId || (nuclear ? ID.plasma : ID.fire);
 
-      shakeMag = Math.min(16, shakeMag + radius * 0.4);
+      shakeMag = Math.min(20, shakeMag + radius * 0.55);
       if ((radius >= 9 || opts.flash) && tickCount - lastFlashTick > 8) {
         lastFlashTick = tickCount;
         flashAlpha = Math.min(0.6, opts.flash || (radius * 0.011));
@@ -2254,7 +2325,7 @@ window.DorvimEngine = (function () {
             } else if (airAbove || (x > 0 && gridId[i - 1] === 0) || (x < w - 1 && gridId[i + 1] === 0)) {
               const liftForce = (absWx + Math.max(0, -wy) * 1.4) * wf;
               if (liftForce > 0.42 && rand() < Math.min(0.85, liftForce * 0.34)) {
-                if (liftForce > 1.9 && airAbove && rand() < 0.24) {
+                if (liftForce > 1.9 && airAbove && rand() < 0.24 && airRoom()) {
                   const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i], meta = gridMeta[i];
                   clearCell(x, y);
                   spawnFlyingCell(x, y - 1, wx * wf * 0.45 + (rand() - 0.5) * 0.4, -0.9 - Math.min(2.2, liftForce * 0.35), id, tmp, pal, v, 0, meta);
@@ -2449,7 +2520,7 @@ window.DorvimEngine = (function () {
             }
           } else if (airAbove && (absWx > 0.35 || wy < -0.5)) {
             const pushForce = (absWx + Math.max(0, -wy) * 1.2) * wf;
-            if (pushForce > 1.55 && rand() < Math.min(0.28, pushForce * 0.1)) {
+            if (pushForce > 1.55 && rand() < Math.min(0.28, pushForce * 0.1) && airRoom()) {
               const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
               clearCell(x, y);
               spawnFlyingCell(x, y - 1, wx * wf * 0.55 + (rand() - 0.5) * 0.5, -0.85 - Math.min(2.4, pushForce * 0.38), id, tmp, pal, v, 16, 0);
@@ -2516,7 +2587,7 @@ window.DorvimEngine = (function () {
             }
           }
           // A few airborne droplets after a long fall.
-          if (impactVy >= 5 && visc < 0.4 && y > 1 && aboveId === 0 && rand() < 0.08) {
+          if (impactVy >= 5 && visc < 0.4 && y > 1 && aboveId === 0 && rand() < 0.08 && airRoom()) {
             const tmp = gridTemp[i], pal = gridPal[i], v = gridVar[i];
             clearCell(x, y);
             spawnFlyingCell(
@@ -2622,7 +2693,7 @@ window.DorvimEngine = (function () {
         // Requires pressurized liquid behind pushing out into genuine open air (prevents same-tick domino chains!)
         const inOpening = (y > 0 && elState[aboveId] === STATE.SOLID) ||
           (y < h - 1 && elState[belowId0] === STATE.SOLID);
-        if (p >= 6 && inOpening) {
+        if (p >= 6 && inOpening && airRoom()) {
           if (x < w - 3 && x > 0 && elState[leftId] === STATE.LIQUID &&
               rightId === 0 && gridUpdated[i + 1] !== stepStamp &&
               gridId[i + 2] === 0 && gridId[i + 3] === 0 &&
@@ -3560,7 +3631,7 @@ window.DorvimEngine = (function () {
         const nx = x + DX4[k], ny = y + DY4[k];
         if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
         const ni = ny * w + nx;
-        if (gridId[ni] === ID.soda) {
+        if (gridId[ni] === ID.soda && airRoom()) {
           hitSoda = true;
           clearCell(nx, ny);
           const jetId = rand() < 0.65 ? ID.foam : ID.soda;
@@ -3725,7 +3796,7 @@ window.DorvimEngine = (function () {
         if (px < 0 || px >= w || py < 0 || py >= h) continue;
         const pi = py * w + px;
         const pid = gridId[pi];
-        if (pid !== 0 && pid !== ID.tornado && (elState[pid] === STATE.POWDER || elState[pid] === STATE.LIQUID) && rand() < 0.22) {
+        if (pid !== 0 && pid !== ID.tornado && (elState[pid] === STATE.POWDER || elState[pid] === STATE.LIQUID) && rand() < 0.22 && airRoom()) {
           const tmp = gridTemp[pi], pal = gridPal[pi], v = gridVar[pi];
           clearCell(px, py);
           spawnFlyingCell(px, py, -rx * 0.35 + dir * 1.4, -2.2 - rand() * 1.4, pid, tmp, pal, v, 0, 0);
@@ -4008,7 +4079,7 @@ window.DorvimEngine = (function () {
     specialFn[ID.liquid_helium] = fnCryoLiquid;
 
     specialFn[ID.popcorn_kernel] = function (x, y, i, id) {
-      if (gridTemp[i] >= 132) {
+      if (gridTemp[i] >= 132 && airRoom()) {
         Audio.playPop(true);
         clearCell(x, y);
         spawnFlyingCell(x, y - 1, (rand() - 0.5) * 2.2, -2.6 - rand() * 1.6, ID.popcorn, 95, randInt(3), 0, 0, 0);
@@ -5146,7 +5217,7 @@ window.DorvimEngine = (function () {
     specialFn[ID.launcher] = function (x, y, i) {
       if (y > 1 && (gridCharge[i] > 0 || (tickCount + x) % 18 === 0)) {
         const aboveI = i - w, aid = gridId[aboveI];
-        if (aid !== 0 && aid !== ID.human_head && elState[aid] !== STATE.SOLID) {
+        if (aid !== 0 && aid !== ID.human_head && elState[aid] !== STATE.SOLID && airRoom()) {
           const tmp = gridTemp[aboveI], pal = gridPal[aboveI], v = gridVar[aboveI], meta = gridMeta[aboveI];
           clearCell(x, y - 1);
           spawnFlyingCell(x, y - 2, (rand() - 0.5) * 1.6, -4.4 - rand() * 1.6, aid, tmp, pal, v, 0, meta);
@@ -5319,7 +5390,7 @@ window.DorvimEngine = (function () {
     specialFn[ID.spring] = function (x, y, i) {
       if (y > 1) {
         const aboveI = i - w, aid = gridId[aboveI];
-        if (aid !== 0 && elState[aid] !== STATE.SOLID && aid !== ID.human_head) {
+        if (aid !== 0 && elState[aid] !== STATE.SOLID && aid !== ID.human_head && airRoom()) {
           const tmp = gridTemp[aboveI], pal = gridPal[aboveI], v = gridVar[aboveI], meta = gridMeta[aboveI];
           if (aid === ID.human && y > 2 && gridId[(y - 2) * w + x] === ID.human_head) clearCell(x, y - 2);
           clearCell(x, y - 1);
@@ -5363,7 +5434,7 @@ window.DorvimEngine = (function () {
     // Special & Toys (NEW: Bouncy Ball, Repulsor, Nanobots, Ice-Nine!)
     specialFn[ID.bouncy_ball] = function (x, y, i) {
       // Launch into ballistic bouncing flight when falling fast or nudged!
-      if (!zeroG && y < h - 1 && gridId[i + w] === 0) {
+      if (!zeroG && y < h - 1 && gridId[i + w] === 0 && airRoom()) {
         const pal = gridPal[i], vx = gridVx[i] || ((rand() - 0.5) * 3);
         clearCell(x, y);
         spawnFlyingCell(x, y, vx, 1.4, ID.bouncy_ball, 22, pal, 0, 0, 0);
@@ -5371,7 +5442,7 @@ window.DorvimEngine = (function () {
       }
       if (hasWind) {
         const wx = getWindX(x, y);
-        if (Math.abs(wx) > 0.6) {
+        if (Math.abs(wx) > 0.6 && airRoom()) {
           const pal = gridPal[i];
           clearCell(x, y);
           spawnFlyingCell(x, y - 1, wx * 0.9, -1.6, ID.bouncy_ball, 22, pal, 0, 0, 0);
@@ -5390,7 +5461,7 @@ window.DorvimEngine = (function () {
         const pi = py * w + px, pid = gridId[pi];
         if (pid === 0 || elState[pid] === STATE.SOLID || pid === ID.human_head) continue;
         const dist = Math.hypot(rx, ry);
-        if (dist < 10 && rand() < 0.35) {
+        if (dist < 10 && rand() < 0.35 && airRoom()) {
           const tmp = gridTemp[pi], pal = gridPal[pi], v = gridVar[pi];
           clearCell(px, py);
           spawnFlyingCell(px, py, (rx / dist) * 3.4, (ry / dist) * 3.4 - 0.5, pid, tmp, pal, v, 0, 0);
@@ -6962,7 +7033,7 @@ window.DorvimEngine = (function () {
       for (let n = 0; n < shockwaves.length; n++) {
         const sw = shockwaves[n];
         const progress = sw.curR / sw.maxR;
-        const fade = Math.pow(Math.max(0, 1 - progress), 1.3);
+        const fade = Math.pow(Math.max(0, 1 - progress), 0.9);
         if (fade < 0.03) continue;
         const cx = sw.cx * sx, cy = sw.cy * sy, rad = sw.curR * sx;
         fxCtx.beginPath();
@@ -6973,14 +7044,29 @@ window.DorvimEngine = (function () {
           if (!open) { fxCtx.moveTo(cx + Math.cos(a0) * rad, cy + Math.sin(a0) * rad); open = true; }
           fxCtx.arc(cx, cy, rad, a0, a0 + seg);
         }
-        fxCtx.globalAlpha = fade * 0.22;
+        fxCtx.globalAlpha = fade * 0.34;
         fxCtx.strokeStyle = `rgb(${sw.color[0]},${sw.color[1]},${sw.color[2]})`;
-        fxCtx.lineWidth = (2 + sw.power * 0.16) * sx * (1 - progress * 0.5);
+        fxCtx.lineWidth = (4 + sw.power * 0.3) * sx * (1 - progress * 0.5);
         fxCtx.stroke();
-        fxCtx.globalAlpha = fade * 0.6;
+        fxCtx.globalAlpha = fade * 0.9;
         fxCtx.strokeStyle = '#fffaf0';
-        fxCtx.lineWidth = 1.4;
+        fxCtx.lineWidth = 1.6 + fade * 2;
         fxCtx.stroke();
+        const tail = rad - sw.speed * 2.5 * sx;
+        if (tail > 6) {
+          fxCtx.beginPath();
+          open = false;
+          for (let s = 0; s < SHOCK_SECTORS; s++) {
+            if (sw.sectors[s] < 0.1) { open = false; continue; }
+            const a0 = s * seg;
+            if (!open) { fxCtx.moveTo(cx + Math.cos(a0) * tail, cy + Math.sin(a0) * tail); open = true; }
+            fxCtx.arc(cx, cy, tail, a0, a0 + seg);
+          }
+          fxCtx.globalAlpha = fade * 0.3;
+          fxCtx.strokeStyle = '#080b16';
+          fxCtx.lineWidth = (3 + sw.power * 0.22) * sx;
+          fxCtx.stroke();
+        }
       }
       fxCtx.globalAlpha = 1;
     }
