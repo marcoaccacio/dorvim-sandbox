@@ -20,7 +20,29 @@ window.DorvimEngine = (function () {
   const Audio = window.DorvimAudio;
 
   const BASE_CELL_SIZE = 4;
-  const MAX_SIM_CELLS = 74000; // Caps grid size for silky 60fps even on 4K displays
+  // Two levels of quality. 'lite' is for weak computers: about half the cells,
+  // no glow, fewer flying bits and a smaller effects layer.
+  const QUALITY = {
+    full: { maxCells: 74000, fxPx: 2, glow: true, flying: 680, ejecta: 520, puffs: 90, particles: 280 },
+    lite: { maxCells: 36000, fxPx: 1, glow: false, flying: 320, ejecta: 220, puffs: 36, particles: 110 }
+  };
+  const SLOW_STEP_MS = 6;    // a step during play
+  const SLOW_BENCH_MS = 13;  // a step of the cold startup test (about 5 ms on a desktop)
+
+  // How many simulation steps this frame should run. A machine that cannot keep
+  // up runs one: catching up would only make the next frame slower.
+  function stepsForFrame(pendingMs, stepMs, speed) {
+    const slow = stepMs > SLOW_STEP_MS;
+    const most = speed >= 2 ? (slow ? 2 : 3) : (slow ? 1 : 2);
+    return Math.min(most, Math.floor((pendingMs + 1) / (1000 / 60)));
+  }
+
+  // What to start with, from a short timing and what the browser says it has.
+  function pickQuality(info) {
+    if (info.cores && info.cores <= 2) return 'lite';
+    if (info.memoryGb && info.memoryGb <= 2) return 'lite';
+    return info.stepMs > SLOW_BENCH_MS ? 'lite' : 'full';
+  }
   const CHUNK_SIZE = 16;
   const WIND_STEP = 8;
   const AMBIENT_TEMP = 22;
@@ -371,7 +393,11 @@ window.DorvimEngine = (function () {
     let glowW = 1;
     let glowChunks = 0;
     let glowDirty = false;
-    let fxDirty = true;
+    let glowBaked = false;
+    let fxShown = true;
+    let viewW = 640, viewH = 400; // the stage, in screen pixels
+    let wanted = QUALITY.full;   // chosen by the player or the machine
+    let active = QUALITY.full;   // what the current grid was built with
     let renderFrame = 0;
     let lastChunksDrawn = 0;
     const fireballs = [];
@@ -586,13 +612,17 @@ window.DorvimEngine = (function () {
     function resize(stageW, stageH, preserve) {
       const sw = Math.max(320, stageW || 800);
       const sh = Math.max(240, stageH || 500);
-      cellSize = Math.max(BASE_CELL_SIZE, Math.ceil(Math.sqrt((sw * sh) / MAX_SIM_CELLS)));
+      // A new resolution only takes effect on a fresh grid, never under a live world.
+      if (!preserve) active = wanted;
+      viewW = sw;
+      viewH = sh;
+      cellSize = Math.max(BASE_CELL_SIZE, Math.ceil(Math.sqrt((sw * sh) / active.maxCells)));
       const newW = Math.max(80, Math.floor(sw / cellSize));
       const newH = Math.max(60, Math.floor(sh / cellSize));
 
       if (newW === w && newH === h && imgData) {
-        fxCanvas.width = sw;
-        fxCanvas.height = sh;
+        fxCanvas.width = w * active.fxPx;
+        fxCanvas.height = h * active.fxPx;
         return;
       }
 
@@ -674,8 +704,9 @@ window.DorvimEngine = (function () {
       imgData = simCtx.createImageData(w, h);
       pixels32 = new Uint32Array(imgData.data.buffer);
 
-      fxCanvas.width = sw;
-      fxCanvas.height = sh;
+      fxCanvas.width = w * active.fxPx;
+      fxCanvas.height = h * active.fxPx;
+      glowBaked = false;
 
       if (glowTiny && glowMid) {
         const tw = Math.ceil(w / 4);
@@ -1097,7 +1128,7 @@ window.DorvimEngine = (function () {
     // Ballistic Flying Cells (Splashes, Pressurized Jets, Debris & Flings!)
     // -----------------------------------------------------------------------
     function spawnFlyingCell(x, y, vx, vy, id, temp, pal, varAmt, life, meta) {
-      if (id === 0 || flyingCells.length >= 680) return false;
+      if (id === 0 || flyingCells.length >= wanted.flying) return false;
       flyingCells.push({
         x, y, vx, vy, id,
         temp: temp != null ? temp : LIST[id].temp,
@@ -1268,7 +1299,7 @@ window.DorvimEngine = (function () {
     // FX, Propagating Occluded Shockwaves & Explosions
     // -----------------------------------------------------------------------
     function spawnFxParticle(gx, gy, vx, vy, r, g, b, life, sizePx) {
-      if (fxParticles.length >= 280) return;
+      if (fxParticles.length >= wanted.particles) return;
       fxParticles.push({
         x: gx * cellSize,
         y: gy * cellSize,
@@ -1586,7 +1617,7 @@ window.DorvimEngine = (function () {
 
             const st = elState[cid];
             const loose = st === STATE.POWDER || st === STATE.LIQUID || st === STATE.SOLID;
-            if (loose && d > 0.3 && flyingCells.length < 520 && rand() < 0.4) {
+            if (loose && d > 0.3 && flyingCells.length < wanted.ejecta && rand() < 0.4) {
               // Ejecta: rubble and spray thrown out and up from the crater.
               const spd = 1.1 + (1 - d) * 3.2 + rand() * 1.2;
               const away = Math.max(1, dist);
@@ -1646,7 +1677,7 @@ window.DorvimEngine = (function () {
       }
       fireballs.push({ x: cx, y: cy, r: radius, age: 0, life: (24 + radius * 1.1) | 0, nuclear, lobes });
       const n = Math.min(12, 3 + ((radius * 0.35) | 0));
-      for (let k = 0; k < n && puffs.length < 90; k++) {
+      for (let k = 0; k < n && puffs.length < wanted.puffs; k++) {
         const ang = rand() * Math.PI * 2;
         const off = Math.sqrt(rand()) * radius * 0.6;
         puffs.push({
@@ -6157,6 +6188,9 @@ window.DorvimEngine = (function () {
               }
 
               if (gridUpdated[i] === stepStamp) continue;
+              // Deep inside a body of one liquid nothing can happen: every other tick is enough.
+              if (!doHeat && elState[id] === STATE.LIQUID && gridCharge[i] === 0 && x > 0 && x < w - 1 && y > 0 && y < h - 1 &&
+                  gridId[i - w] === id && gridId[i + w] === id && gridId[i - 1] === id && gridId[i + 1] === id) continue;
               if (elAlwaysWake[id]) chunkNext[ci] = 1;
 
               // 1. Half-rate thermal conduction + Liquid Thermal Convection!
@@ -6363,14 +6397,37 @@ window.DorvimEngine = (function () {
       }
       lastChunksDrawn = drawn;
 
-      if (drawn > 0) {
+      const glowOn = doBloom && glowImg != null && glowChunks > 0;
+      if (glowOn ? (drawn > 0 || glowDirty || !glowBaked) : glowBaked) {
+        // The glow is painted over the picture, so put the whole picture back first.
+        simCtx.putImageData(imgData, 0, 0);
+        if (glowOn) bakeGlow(isNight);
+        glowBaked = glowOn;
+      } else if (drawn > 0) {
         const px = minCx * CHUNK_SIZE, py = minCy * CHUNK_SIZE;
         const pw = Math.min(w, (maxCx + 1) * CHUNK_SIZE) - px;
         const ph = Math.min(h, (maxCy + 1) * CHUNK_SIZE) - py;
         simCtx.putImageData(imgData, 0, 0, px, py, pw, ph);
       }
 
-      renderFx(isNight, isFlow, doBloom);
+      renderFx(isNight, isFlow);
+    }
+
+    // Drawn at grid resolution: a few thousand pixels instead of the whole screen.
+    function bakeGlow(isNight) {
+      if (glowDirty || !glowBaked) {
+        glowTinyCtx.putImageData(glowImg, 0, 0);
+        glowMidCtx.clearRect(0, 0, glowMid.width, glowMid.height);
+        glowMidCtx.imageSmoothingEnabled = true;
+        glowMidCtx.drawImage(glowTiny, 0, 0, glowMid.width, glowMid.height);
+        glowDirty = false;
+      }
+      simCtx.imageSmoothingEnabled = true;
+      simCtx.globalAlpha = isNight ? 0.62 : 0.3;
+      simCtx.drawImage(glowMid, 0, 0, glowMid.width, glowMid.height, 0, 0, glowMid.width * 8, glowMid.height * 8);
+      simCtx.globalAlpha = isNight ? 0.3 : 0.16;
+      simCtx.drawImage(glowTiny, 0, 0, glowTiny.width, glowTiny.height, 0, 0, glowTiny.width * 4, glowTiny.height * 4);
+      simCtx.globalAlpha = 1;
     }
 
     function clearGlowTiles(xMin, yMin, xMax, yMax) {
@@ -6715,9 +6772,9 @@ window.DorvimEngine = (function () {
     }
 
     // Lightweight FX layer: skipped entirely while nothing on it changes.
-    function renderFx(isNight, isFlow, doBloom) {
-      const fw = fxCanvas.width;
-      const fh = fxCanvas.height;
+    function renderFx(isNight, isFlow) {
+      const fw = viewW;
+      const fh = viewH;
 
       if (shakeMag > 0.12) {
         const sx = (rand() - 0.5) * shakeMag * 1.4 * shakeScale;
@@ -6736,8 +6793,14 @@ window.DorvimEngine = (function () {
         puffs.length > 0 || fxParticles.length > 0 || fxRings.length > 0 || fxWindLines.length > 0 ||
         grabActive || flashAlpha > 0.01 || mirrorGuide || linePreview !== null || isNight ||
         (isFlow && hasWind);
-      if (!dynamic && !glowDirty && !fxDirty) return;
-      fxDirty = dynamic;
+      // An empty layer still costs the browser a full-screen blend: take it away.
+      if (fxShown !== dynamic) {
+        fxShown = dynamic;
+        fxCanvas.style.visibility = dynamic ? '' : 'hidden';
+      }
+      if (!dynamic) return;
+      // Everything below is written in screen pixels, whatever the layer's size.
+      fxCtx.setTransform(fxCanvas.width / fw, 0, 0, fxCanvas.height / fh, 0, 0);
       fxCtx.clearRect(0, 0, fw, fh);
 
       const sx = fw / w, sy = fh / h;
@@ -6761,22 +6824,6 @@ window.DorvimEngine = (function () {
       }
 
       if (isNight) drawNightSky(fw, fh);
-
-      if (doBloom && glowImg && glowChunks > 0) {
-        if (glowDirty) {
-          glowTinyCtx.putImageData(glowImg, 0, 0);
-          glowMidCtx.clearRect(0, 0, glowMid.width, glowMid.height);
-          glowMidCtx.imageSmoothingEnabled = true;
-          glowMidCtx.drawImage(glowTiny, 0, 0, glowMid.width, glowMid.height);
-        }
-        fxCtx.imageSmoothingEnabled = true;
-        fxCtx.globalAlpha = isNight ? 0.62 : 0.3;
-        fxCtx.drawImage(glowMid, 0, 0, glowMid.width, glowMid.height, 0, 0, glowMid.width * 8 * sx, glowMid.height * 8 * sy);
-        fxCtx.globalAlpha = isNight ? 0.3 : 0.16;
-        fxCtx.drawImage(glowTiny, 0, 0, glowTiny.width, glowTiny.height, 0, 0, glowTiny.width * 4 * sx, glowTiny.height * 4 * sy);
-        fxCtx.globalAlpha = 1;
-      }
-      glowDirty = false;
 
       drawPuffs(sx, sy);
 
@@ -7093,13 +7140,13 @@ window.DorvimEngine = (function () {
 
     function capturePngDataUrl() {
       const out = document.createElement('canvas');
-      out.width = fxCanvas.width;
-      out.height = fxCanvas.height;
+      out.width = viewW;
+      out.height = viewH;
       const octx = out.getContext('2d');
       octx.imageSmoothingEnabled = false;
       octx.drawImage(simCanvas, 0, 0, out.width, out.height);
       octx.imageSmoothingEnabled = true;
-      octx.drawImage(fxCanvas, 0, 0, out.width, out.height);
+      if (fxShown) octx.drawImage(fxCanvas, 0, 0, out.width, out.height);
       return out.toDataURL('image/png');
     }
 
@@ -7176,6 +7223,28 @@ window.DorvimEngine = (function () {
       setViewMode: (m) => { viewMode = ((m % 4) + 4) % 4; fullRenderDirty = true; },
       isZeroG: () => zeroG,
       setZeroG: (v) => { zeroG = !!v; wakeAll(); },
+      // Times the physics on a tank of falling water. Leaves the grid empty.
+      measureStepMs: () => {
+        clear();
+        for (let y = (h * 0.1) | 0; y < h * 0.6; y++) {
+          for (let x = 0; x < w; x++) setCell(x, y, ID.water);
+        }
+        const times = [];
+        for (let k = 0; k < 12; k++) {
+          const t = performance.now();
+          step();
+          if (k >= 5) times.push(performance.now() - t);
+        }
+        clear();
+        times.sort((a, b) => a - b);
+        return times[times.length >> 1];
+      },
+      getQuality: () => (wanted === QUALITY.lite ? 'lite' : 'full'),
+      setQuality: (name) => {
+        wanted = name === 'lite' ? QUALITY.lite : QUALITY.full;
+        bloomEnabled = wanted.glow;
+        fullRenderDirty = true;
+      },
       isBloomEnabled: () => bloomEnabled,
       setBloomEnabled: (v) => { bloomEnabled = !!v; fullRenderDirty = true; },
       setMirrorGuide: (v) => { mirrorGuide = !!v; },
@@ -7185,6 +7254,8 @@ window.DorvimEngine = (function () {
 
   return {
     createEngine,
+    stepsForFrame,
+    pickQuality,
     BASE_CELL_SIZE,
     VIEW_NORMAL,
     VIEW_THERMAL,

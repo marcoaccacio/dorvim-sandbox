@@ -1105,11 +1105,12 @@ window.DorvimUI = (function () {
     btnView.addEventListener('click', () => { Audio.playClick(1.05); engine.setViewMode((engine.getViewMode() + 1) % 4); refreshToolbarState(); });
     btnGravity.addEventListener('click', toggleZeroG);
     btnBloom.addEventListener('click', () => {
-      const next = !engine.isBloomEnabled();
-      engine.setBloomEnabled(next);
-      Audio.playClick(next ? 1.15 : 0.9);
+      const full = engine.getQuality() === 'lite';
+      engine.setQuality(full ? 'full' : 'lite');
+      try { localStorage.setItem('dorvim_quality', full ? 'full' : 'lite'); } catch (e) { /* private mode */ }
+      Audio.playClick(full ? 1.15 : 0.9);
       refreshToolbarState();
-      showToast(I18n.t(next ? 'toast_bloom_on' : 'toast_bloom_off'));
+      showToast(I18n.t(full ? 'toast_bloom_on' : 'toast_bloom_off'));
     });
     btnReplace.addEventListener('click', toggleReplace);
     btnMirror.addEventListener('click', toggleMirror);
@@ -1243,6 +1244,7 @@ window.DorvimUI = (function () {
       showToast,
       dismissWelcomeHint,
       setFps,
+      onAutoLite: () => { refreshToolbarState(); showToast(I18n.t('toast_auto_lite')); },
       getSimSpeed: () => SPEEDS[state.speedIdx]
     };
   }

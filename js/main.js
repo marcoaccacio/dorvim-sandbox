@@ -26,6 +26,21 @@
   const engine = EngineMod.createEngine(simCanvas, fxCanvas);
   engine.resize(stage.clientWidth, stage.clientHeight, false);
 
+  // Lite mode: ?quality=lite|full, else the player's choice, else measure the machine.
+  let quality = params.get('quality');
+  if (quality !== 'lite' && quality !== 'full') {
+    try { quality = localStorage.getItem('dorvim_quality'); } catch (e) { quality = null; }
+  }
+  if (quality !== 'lite' && quality !== 'full') {
+    quality = EngineMod.pickQuality({
+      stepMs: engine.measureStepMs(),
+      cores: navigator.hardwareConcurrency,
+      memoryGb: navigator.deviceMemory
+    });
+  }
+  engine.setQuality(quality);
+  engine.resize(stage.clientWidth, stage.clientHeight, false);
+
   const ui = UIMod.createUI(engine);
   window.dorvim = { engine, ui }; // handy for the browser console and tests
 
@@ -60,21 +75,35 @@
   let fpsWindowStart = lastTime;
   const BASE_DT = 1000 / 60;
 
+  let stepMs = 0;      // recent cost of one simulation step
+  let slowSince = 0;   // when the frame rate dropped, to fall back to lite mode
+
   function frame(now) {
-    const dt = Math.min(50, now - lastTime);
+    const rawDt = now - lastTime;
+    const dt = Math.min(50, rawDt);
     lastTime = now;
+
+    // Still slow after a few seconds: drop glow and effects (the grid stays as it is).
+    if (rawDt > 30 && rawDt < 250 && engine.getQuality() === 'full') {
+      if (!slowSince) slowSince = now;
+      else if (now - slowSince > 4000) {
+        engine.setQuality('lite');
+        ui.onAutoLite();
+      }
+    } else {
+      slowSince = 0;
+    }
 
     ui.tickContinuousPaint();
 
     if (!engine.isPaused()) {
       const speed = ui.getSimSpeed();
       accumulator += dt * speed;
-      const maxSteps = speed >= 2 ? 3 : 2;
-      let steps = 0;
-      while (accumulator >= BASE_DT && steps < maxSteps) {
+      for (let n = EngineMod.stepsForFrame(accumulator, stepMs, speed); n > 0; n--) {
+        const t = performance.now();
         engine.step();
+        stepMs += (performance.now() - t - stepMs) * 0.1;
         accumulator -= BASE_DT;
-        steps++;
       }
       if (accumulator > BASE_DT * 3) accumulator = 0;
     }
