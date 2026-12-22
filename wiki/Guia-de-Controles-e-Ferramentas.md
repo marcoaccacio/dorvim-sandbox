@@ -54,7 +54,7 @@ Pressione as teclas numéricas ou clique no botão de visualização no topo dir
 - **Pausar (`Espaço` / `P`) e Passo a Passo (`.`):** congele a simulação para montar circuitos complexos ou avance exatamente 1 tick por vez.
 - **Velocidade (`0.5x`, `1x`, `2x`):** desacelere para assistir a explosões e ondas em câmera lenta ou acelere para observar ecossistemas e reações longas.
 - **Gravidade Zero (`Z`):** desliga a gravidade — água vira bolhas flutuantes e detritos derivam no espaço.
-- **Modo Brilho / Ultra-Leve:** liga ou desliga a camada de *bloom* (desligar aumenta ainda mais o desempenho em notebooks antigos ou celulares).
+- **Modo Leve (botão de brilho):** desliga o brilho e reduz destroços e fumaça na hora; a resolução menor vale a partir da próxima vez que o jogo abrir. Em computadores fracos ele é ligado sozinho.
 - **Almanaque (`D`):** mostra seu progresso nas 62 receitas descobríveis e dicas de cada combinação.
 - **Salvar / Abrir (3 slots):** salva snapshots completos da grade (incluindo temperaturas e metadados) direto no navegador (`localStorage`).
 - **Foto PNG (`C`):** baixa instantaneamente uma captura limpa do canvas atual em `.png`.
@@ -103,6 +103,7 @@ Pressione as teclas numéricas ou clique no botão de visualização no topo dir
 Você pode compartilhar links que já abrem um mundo, idioma e modo de visualização específicos:
 
 - sem parâmetro — abre no **Quintal** (`backyard`)
+- `?quality=lite` ou `?quality=full` — força o modo leve ou o completo
 - `?world=blank` — abre com a tela vazia
 - `?world=hydro` — abre direto na Usina Hidrelétrica
 - `?world=hydro&view=flow` — abre a Usina Hidrelétrica já no modo **Fluxo & Pressão**

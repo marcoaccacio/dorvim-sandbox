@@ -79,9 +79,13 @@ Cada pixel (inclusive o ar) mantém temperatura em `Float32Array` (padrão ambie
 
 Cada explosão desenha uma **bola de fogo** que vira fumaça, lança **detritos** e líquido para cima e para fora, e deixa **fuligem** no que sobrou. Reações em cadeia grandes são distribuídas ao longo de vários ticks (no máximo 4 explosões por tick) para o jogo não travar.
 
-Explosões (TNT, C4, Nitro, Termobárica, Bomba de Fragmentação, Nuclear, Antimatéria) emitem **ondas de choque setoriais** (48 setores radiais):
-- Cada setor perde energia ao atravessar paredes espessas (concreto, aço, titânio, tungstênio), criando **sombras reais de proteção atrás de bunkers**.
-- Vidro e gelo estilhaçam em cacos balísticos; líquidos recebem impulsos de tsunami; partículas leves são lançadas pelos ares.
+Toda explosão emite uma **onda de choque** dividida em 48 setores radiais:
+
+- **Alcance por potência:** explosivos de verdade (TNT, C4, Nitro, Nuclear) têm onda rápida que vai muito além da cratera. Estouros de gás e pólvora ficam locais.
+- **Duas pressões:** o *empurrão* chega longe (joga areia, água, criaturas e destroços e estilhaça janelas); a força que derruba estruturas fica perto da explosão.
+- **Só a superfície exposta sai do lugar:** terra e areia enterradas não são reviradas.
+- **Sucção atrás da frente:** depois do empurrão, o ar puxa de volta, levando fumaça e poeira.
+- **Sombra de proteção:** cada setor perde energia ao atravessar paredes resistentes (concreto, aço, titânio, tungstênio), então dá para se esconder atrás de um bunker.
 
 ---
 
@@ -95,11 +99,17 @@ flowchart LR
     D --> E["Renderização por Dirty Chunks<br/>+ Bloom Mipmap opcional"]
 ```
 
-1. **Grade adaptativa (`MAX_SIM_CELLS = 74000`):** ajusta o tamanho da célula conforme a tela para nunca sobrecarregar CPUs em monitores 4K/ultrawide.
+1. **Grade adaptativa:** o tamanho da célula acompanha a tela, até 74.000 células no modo completo e 36.000 no modo leve.
 2. **Dormência por chunks `16×16`:** áreas paradas (paredes, montanhas, oceanos calmos) dormem completamente e custam zero CPU até algo tocá-las.
 3. **Despacho `O(1)`:** comportamentos especiais usam uma tabela indexada por ID (`specialFn[id]`) e reações usam matriz pré-compilada (`elReactTable`), sem cadeias gigantes de `if/else`.
-4. **Fast-path de líquido interior:** células cercadas por líquido idêntico atualizam pressão e pulam a varredura horizontal de dispersão — cortando o custo de grandes aquários e represas em cerca de 3×.
-5. **Renderização suja (*dirty chunks*) + Bloom Mipmap:** só redesenha blocos alterados ou animados e gera o brilho em 2 passos leves sem usar `CSS filter: blur`.
+4. **Miolo de líquido pela metade:** células cercadas pelo mesmo líquido são processadas em tiques alternados (o calor continua passando normalmente).
+5. **Renderização suja (*dirty chunks*):** só redesenha blocos alterados ou animados.
+6. **Brilho e efeitos baratos:** o brilho é aplicado no canvas pequeno da simulação, e a camada de efeitos tem só 2 pixels por célula (1 no modo leve) e sai da tela quando não há nada nela.
+7. **Sem "bola de neve":** se o computador não dá conta, o jogo roda em câmera um pouco mais lenta em vez de simular dois passos por quadro e travar.
+
+### Modo leve
+
+O jogo faz um teste rápido ao abrir (e olha o número de núcleos e a memória informados pelo navegador). Em máquina fraca ele começa no **modo leve**: menos da metade das células, sem brilho e com menos destroços e fumaça. Se ficar lento durante o jogo, brilho e efeitos são reduzidos automaticamente. O botão de brilho alterna o modo e guarda sua escolha; também dá para forçar pela URL com `?quality=lite` ou `?quality=full`.
 
 ---
 

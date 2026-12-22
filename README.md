@@ -43,7 +43,7 @@ O **Dorvim Sandbox** é um jogo *falling-sand* de código aberto inspirado em cl
 - **👁️ 4 Modos de Visualização**
   - `1` **Normal** (profundidade na água, cáusticas, menisco, texturas) · `2` **Térmico** · `3` **Noite Estrelada** · `4` **Fluxo & Pressão** (mapa de pressão hidrostática, corrente elétrica e vento).
 - **⚡ Leve, Tátil e Sem Dependências**
-  - Motor otimizado com *chunk sleeping* `16×16`, despacho `O(1)`, renderização por *dirty chunks*, modo Ultra-Leve (desliga o *bloom*), áudio 100% procedural (Web Audio API), layout próprio para celular e bilíngue nativo (**PT-BR** e **EN**).
+  - Motor otimizado com *chunk sleeping* `16×16`, despacho `O(1)`, renderização por *dirty chunks*, **modo leve automático para computadores fracos** (ou `?quality=lite`), áudio 100% procedural (Web Audio API), layout próprio para celular e bilíngue nativo (**PT-BR** e **EN**).
 
 ---
 
