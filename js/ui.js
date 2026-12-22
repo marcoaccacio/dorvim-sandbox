@@ -1168,6 +1168,8 @@ window.DorvimUI = (function () {
     });
 
     document.addEventListener('click', e => {
+      // A button that rebuilt its own panel is already detached here: not an outside click.
+      if (!e.target.isConnected) return;
       if (!popoverDioramas.contains(e.target) && e.target !== btnDioramas &&
           !popoverAlmanac.contains(e.target) && e.target !== btnAlmanac &&
           !popoverSaves.contains(e.target) && e.target !== btnSaves) {
